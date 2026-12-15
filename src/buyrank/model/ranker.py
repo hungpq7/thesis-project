@@ -1,3 +1,128 @@
-"""Linear and LightGBM ranking estimators."""
+# @title `PurchaseRanker`
+import numpy as np
+import lightgbm as lgb
+import joblib
+from pathlib import Path
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression, Ridge, PoissonRegressor
 
-# Implementation pending.
+
+class PurchaseRanker:
+    OBJECTIVES = {"CLASSIFICATION", "REGRESSION", "POISSON"}
+    ALGORITHMS = {"LIGHTGBM", "LINEAR"}
+
+    def __init__(self, objective, algorithm, ft_cols, lb_count_col='lb_reg', lb_binary_col='lb_clf'):
+        if objective not in self.OBJECTIVES:
+            raise ValueError(f"objective must be one of {sorted(self.OBJECTIVES)}")
+        if algorithm not in self.ALGORITHMS:
+            raise ValueError(f"algorithm must be one of {sorted(self.ALGORITHMS)}")
+        if not ft_cols or len(set(ft_cols)) != len(ft_cols):
+            raise ValueError("ft_cols must contain nonempty, unique feature names")
+
+        self.objective = objective
+        self.algorithm = algorithm
+        self.ft_cols = list(ft_cols)
+        self.lb_count_col = lb_count_col
+        self.lb_binary_col = lb_binary_col
+        self.model_ = None
+
+    def _build_lightgbm(self, params):
+        fixed_objective = {
+            "CLASSIFICATION": "binary",
+            "REGRESSION": "regression",
+            "POISSON": "poisson",
+        }[self.objective]
+
+        model_params = {"random_state": 42, "n_jobs": -1, "verbose": -1}
+        model_params.update(params)
+        model_params["objective"] = fixed_objective
+
+        if self.objective == "CLASSIFICATION":
+            return lgb.LGBMClassifier(**model_params)
+        return lgb.LGBMRegressor(**model_params)
+
+    def _build_linear(self, params):
+        params = dict(params)
+        lambda_l2 = float(params.pop("lambda_l2", 1.0))
+
+        if not np.isfinite(lambda_l2) or lambda_l2 <= 0:
+            raise ValueError("lambda_l2 must be finite and greater than 0")
+        if "C" in params or "alpha" in params:
+            raise ValueError("Use lambda_l2 instead of C or alpha")
+
+        if self.objective == "CLASSIFICATION":
+            model_params = {"C": 1.0 / lambda_l2, "solver": "lbfgs", "max_iter": 2000, "tol": 1e-4}
+            model_params.update(params)
+            estimator = LogisticRegression(**model_params)
+        elif self.objective == "REGRESSION":
+            model_params = {"alpha": lambda_l2}
+            model_params.update(params)
+            estimator = Ridge(**model_params)
+        else:
+            model_params = {"alpha": lambda_l2, "max_iter": 2000, "tol": 1e-6}
+            model_params.update(params)
+            estimator = PoissonRegressor(**model_params)
+
+        return Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+            ("estimator", estimator),
+        ])
+
+    def fit(self, df_train, params=None):
+        model_params = dict(params or {})
+        pos_weight = float(model_params.pop("pos_weight", 1.0))
+
+        if not np.isfinite(pos_weight) or pos_weight <= 0:
+            raise ValueError("pos_weight must be finite and greater than 0")
+        if "objective" in model_params:
+            raise ValueError("Set objective through PurchaseRanker.__init__")
+
+        X = df_train[self.ft_cols]
+        label_col = self.lb_binary_col if self.objective == "CLASSIFICATION" else self.lb_count_col
+        y = df_train[label_col].to_numpy(dtype=float)
+
+        if not np.isfinite(y).all():
+            raise ValueError(f"{label_col} contains missing or infinite values")
+        if self.objective == "CLASSIFICATION":
+            if not np.isin(y, [0, 1]).all() or np.unique(y).size != 2:
+                raise ValueError("Classification requires both binary classes 0 and 1")
+        elif (y < 0).any() or (y != np.floor(y)).any():
+            raise ValueError("Count labels must be nonnegative integers")
+        elif self.objective == "POISSON" and not (y > 0).any():
+            raise ValueError("Poisson requires at least one positive count")
+
+        sample_weight = np.where(y > 0, pos_weight, 1.0)
+
+        if self.algorithm == "LIGHTGBM":
+            model = self._build_lightgbm(model_params)
+            model.fit(X, y, sample_weight=sample_weight)
+        else:
+            model = self._build_linear(model_params)
+            model.fit(X, y, estimator__sample_weight=sample_weight)
+
+        self.model_ = model
+        self.params_ = dict(params or {})
+        self.pos_weight_ = pos_weight
+        return self
+
+    def predict(self, df_pred):
+        if self.model_ is None:
+            raise RuntimeError("Call fit() before predict()")
+
+        X = df_pred[self.ft_cols]
+        if self.objective == "CLASSIFICATION":
+            return self.model_.predict_proba(X)[:, 1]
+        return self.model_.predict(X)
+
+    def save(self, path):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(self, path)
+        return path
+
+    @classmethod
+    def load(cls, path):
+        return joblib.load(path)

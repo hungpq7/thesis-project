@@ -1,0 +1,13 @@
+import duckdb
+from buyrank.data.features import build_dataset
+
+def test_temporal_boundaries():
+    con = duckdb.connect()
+    con.execute("CREATE TABLE product_properties AS SELECT 1 AS sku, 258 AS category UNION ALL SELECT 2, 999")
+    con.execute("CREATE TABLE product_buy AS SELECT 7 AS client_id, TIMESTAMP '2022-10-23' AS timestamp, 2 AS sku UNION ALL SELECT 7, TIMESTAMP '2022-10-24', 1 UNION ALL SELECT 7, TIMESTAMP '2022-11-07', 1")
+    for table in ('add_to_cart', 'remove_from_cart'):
+        con.execute(f"CREATE TABLE {table} AS SELECT * FROM product_buy WHERE FALSE")
+    df = build_dataset(con, "2022-10-24", 258, [999])
+    assert df.loc[7, "lb_reg"] == 1
+    assert df.loc[7, "ft_cat_999_buy_count"] == 1
+    con.close()

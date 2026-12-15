@@ -1,3 +1,35 @@
-"""Hyperparameter optimization."""
+"""Optuna search space and validation recall optimization."""
+import optuna
+from .ranker import PurchaseRanker
+from .metrics import recall_at_k
+def suggest_params(trial, algorithm):
+    if algorithm == "LIGHTGBM":
+        max_depth = trial.suggest_int("max_depth", 4, 8)
+        params = {
+            "n_estimators": trial.suggest_int("n_estimators", 100, 400, step=100),
+            "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.2, log=True),
+            "max_depth": max_depth,
+            "num_leaves": min(63, 2**max_depth - 1),
+            "subsample": trial.suggest_float("subsample", 0.5, 1.0),
+            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 1.0),
+            "min_child_samples": trial.suggest_int("min_child_samples", 5, 100),
+        }
+    elif algorithm == "LINEAR":
+        params = {"lambda_l2": trial.suggest_float("lambda_l2", 1e-6, 1e4, log=True)}
+    else:
+        raise ValueError("algorithm must be LIGHTGBM or LINEAR")
 
-# Implementation pending.
+    params["pos_weight"] = trial.suggest_categorical("pos_weight", [1, 3, 9, 27, 81])
+    return params
+
+
+def tune_ranker(df_train, df_valid, objective, algorithm, n_trials, random_state=42):
+    features = [col for col in df_train if col.startswith("ft_")]
+    def objective_fn(trial):
+        params = suggest_params(trial, algorithm)
+        ranker = PurchaseRanker(objective=objective, algorithm=algorithm, ft_cols=features)
+        ranker.fit(df_train, params)
+        return float(recall_at_k(df_valid["lb_clf"], ranker.predict(df_valid), top_k=0.2))
+    study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=random_state))
+    study.optimize(objective_fn, n_trials=n_trials)
+    return suggest_params(optuna.trial.FixedTrial(study.best_params), algorithm), study

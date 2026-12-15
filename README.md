@@ -1,19 +1,37 @@
 # buyrank
 
-Research-oriented Python library for customer purchase interest prediction and ranking.
+Thesis research implementation for ranking customers by target category purchase interest.
 
-Initial scaffold: implementation and validation are pending.
-
-## Installation
-
-```bash
-pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git"
+## Colab
+```python
+%pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git"
 ```
 
-## Layout
+```python
+from google.colab import drive
+from buyrank import ExperimentConfig
+from buyrank.model import Experiment
 
-- `buyrank.data`: data loading, storage, EDA, affinity, features, labels.
-- `buyrank.plots`: visualization.
-- `buyrank.model`: ranking models, tuning, metrics, experiments.
+drive.mount("/content/drive")
+config = ExperimentConfig(target_cat=258)
+exp = Experiment(config, "/content/drive/MyDrive/Master_HUS/FINAL")
+results = exp.run()
+display(results["test"])
+```
 
-Data and trained models are stored separately, e.g. on mounted Google Drive. No dataset is bundled.
+Run with `use_processed=True` to reuse the three processed Parquet files. Original feature columns are recovered if the new feature category JSON is absent.
+
+The six algorithm/objective pairs use the source notebook's search space and validation Recall@20%. Validation evaluation refits on train; test evaluation refits on validation only, as in the notebook. The default 10 affinity cutoffs include the training cutoff. No dataset or models are bundled. Data and outputs reside under the supplied root. Only reload trusted joblib artifacts.
+
+## Development
+```bash
+uv sync --extra viz
+uv run pytest
+```
+
+## Packages
+- `buyrank.data`: Parquet, DuckDB, EDA, affinity and temporal features/labels.
+- `buyrank.plots`: optional visualization.
+- `buyrank.model`: ranker, optimization, recall and experiments.
+
+Results on the complete original dataset have not yet been independently reproduced.
