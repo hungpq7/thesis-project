@@ -1,0 +1,3 @@
+"""Visualization routines."""
+
+# Implementation pending.

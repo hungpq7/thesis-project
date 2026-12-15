@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "buyrank"
+version = "0.1.0"
+description = "Customer purchase interest prediction and ranking"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0",
+    "pandas>=2.2.3",
+    "duckdb>=1.2",
+    "scikit-learn>=1.6",
+    "lightgbm>=4.6",
+    "optuna>=4.0",
+    "joblib",
+    "pyarrow",
+]
+
+[project.optional-dependencies]
+viz = ["matplotlib>=3.10", "seaborn>=0.13.2", "plotly>=6.0"]
+
+[dependency-groups]
+dev = ["pytest", "ruff", "ipykernel"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,21 @@
+"""Configuration for thesis experiments."""
+
+from dataclasses import dataclass
+
+
+@dataclass
+class ExperimentConfig:
+    """Default temporal windows and tuning settings."""
+
+    target_cat: int = 258
+    cutoff_train: str = "2022-10-24"
+    cutoff_valid: str = "2022-11-07"
+    cutoff_test: str = "2022-11-21"
+    lookback_days: int = 30
+    horizon_days: int = 14
+    affinity_lookback_days: int = 28
+    affinity_periods: int = 10
+    n_feature_categories: int = 100
+    n_trials_linear: int = 10
+    n_trials_lightgbm: int = 50
+    random_state: int = 42
