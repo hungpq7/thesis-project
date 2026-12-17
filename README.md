@@ -4,7 +4,7 @@ Thesis research implementation for ranking customers by target category purchase
 
 ## Colab
 
-Open the [experiment notebook](examples/experiment.ipynb) or run the following cells.
+Copy the following cells into your Colab notebook.
 
 ### Setup
 
@@ -13,40 +13,48 @@ Open the [experiment notebook](examples/experiment.ipynb) or run the following c
 ```
 
 ```python
+from pathlib import Path
 from google.colab import drive
 from buyrank import ExperimentConfig
 from buyrank.model import Experiment
 
 drive.mount("/content/drive")
 config = ExperimentConfig(target_cat=258)
-exp = Experiment(config, "/content/drive/MyDrive/ThesisProject")
+project_root = Path("/content/drive/MyDrive") / input("Project folder or absolute path: ").strip()
+exp = Experiment(config, project_root)
 ```
 
 ### Prepare data once
 
-Place the raw Parquet files in `ThesisProject/raw_data/`. Run this cell on the first use of a category and whenever the raw data, cutoffs, feature or label windows, or affinity settings change.
+For this project, enter `ThesisProject` at the prompt. Place the raw Parquet files in `raw_data/` relative to `project_root`. Run this cell on the first use of a category and whenever the raw data, cutoffs, feature or label windows, or affinity settings change.
 
 ```python
 exp.prepare_data()
 ```
 
-This writes `df_train.parquet`, `df_valid.parquet`, `df_test.parquet`, and `feature_cats.json` to `ThesisProject/preprocessed/<target_cat>/`. Rebuild files produced under the previous affinity policy.
+This writes `df_train.parquet`, `df_valid.parquet`, `df_test.parquet`, and `feature_cats.json` to `preprocessed/<target_cat>/` under `project_root`. Rebuild files produced under the previous affinity policy.
 
-### Run one configuration
-
-After setup, run this cell in any Colab session with the prepared files on Drive. If a split is missing, `run()` raises `FileNotFoundError` with its path. Run `exp.prepare_data()` to create the splits.
+### Tune and save parameters
 
 ```python
-results = exp.run(algorithm="lightgbm", loss="poisson", label="count")
-display(results["valid"])
-display(results["test"])
+selection = dict(algorithm="lightgbm", loss="poisson", label="count")
+best_params = exp.run(**selection)
 ```
 
-Set `algorithm` to `linear` or `lightgbm`, and `loss` to `logistic`, `mse`, or `poisson`. Change either selection or the tuning budget and reuse the same Parquet files. Omitting either filter runs all compatible options for that dimension. `label` selects the fit target (`binary` → `lb_binary`, `count` → `lb_count`). Logistic requires `binary`. MSE and Poisson allow either target. Without `label`, Logistic fits binary targets and MSE/Poisson fit count targets. Recall always uses `lb_binary`, including during tuning. Older Parquet files are normalized on load.
+`run()` loads the prepared splits and tunes the selected configurations. It returns the parameter set and writes one `best_params.json` bundle for the selected rankers. This includes tuning fits. Call `evaluate()` separately to run the final refits and score the splits. If prepared data is missing, run `exp.prepare_data()` first.
 
-Models are saved under `ThesisProject/model/<target_cat>/<ALGORITHM>/<OBJECTIVE>/`. Filtered runs write parameters and Recall reports to `ThesisProject/model/<target_cat>/runs/<algorithm>-<loss>/`. An explicit `label` adds a subdirectory to the model path and a suffix to the report directory, so binary and count runs can coexist. Only reload trusted Joblib artifacts.
+### Evaluate from saved parameters
 
-Each Linear configuration uses 10 trials, including 5 TPE startup trials. Each LightGBM configuration uses 30 trials, including 10 startup trials. Tuning uses validation Recall@20%. Validation evaluation refits on train, and test evaluation refits on validation. The default six affinity periods use target windows ending before the training cutoff.
+```python
+display(exp.evaluate("valid", **selection))
+display(exp.evaluate("test", **selection))
+```
+
+Reuse the same selection after setup in a new session to load the same bundle. Validation fits on train and scores validation. Test fits on validation and scores test. Recall always uses `lb_binary`. An explicit `label` chooses the fitting target. Logistic requires binary labels. MSE and Poisson accept either binary or count labels. If omitted, Logistic uses binary and MSE and Poisson use count.
+
+Filtered runs save parameters and Recall reports under `model/<target_cat>/runs/<algorithm>-<loss>[-<label>]/` relative to `project_root`. An unfiltered run uses `model/<target_cat>/`.
+
+Each Linear configuration uses 10 trials, including 5 TPE startup trials. Each LightGBM configuration uses 30 trials, including 10 startup trials. Tuning uses validation Recall@20%. The default six affinity periods use target windows ending before the training cutoff.
 
 ## Development
 ```bash

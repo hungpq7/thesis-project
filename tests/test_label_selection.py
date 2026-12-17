@@ -22,7 +22,10 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
             return x["ft_a"].to_numpy()
 
     monkeypatch.setattr(PurchaseRanker, "_build_linear", lambda self, params: Estimator())
-    monkeypatch.setattr(PurchaseRanker, "save", lambda self, path: path)
+    def unexpected_save(*args):
+        pytest.fail("run/evaluate must not save a fitted model")
+
+    monkeypatch.setattr(PurchaseRanker, "save", unexpected_save)
     original_recall = tuning_module.recall_at_k
     original_compare = experiment_module.compare_recall
 
@@ -45,8 +48,20 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
     for label, expected in (("binary", [0, 1, 1]), ("count", [0, 3, 7])):
         fitted_labels.clear()
         score_labels.clear()
-        exp.run(algorithm="linear", loss="mse", label=label)
-        assert fitted_labels == [expected] * 4
+        selection = dict(algorithm="linear", loss="mse", label=label)
+        best_params = exp.run(**selection)
+        assert list(best_params) == [("LINEAR", "REGRESSION")]
+        assert fitted_labels == [expected]
+        assert score_labels == [[0, 1, 1]]
+        evaluator = Experiment(exp.config, tmp_path)
+        validation = df.assign(lb_count=[0, 9, 11])
+        monkeypatch.setattr(evaluator, "load_data", lambda: evaluator.datasets.update(
+            train=df, valid=validation, test=df
+        ))
+        evaluator.evaluate("valid", **selection)
+        evaluator.evaluate("test", **selection)
+        expected_test_fit = [0, 1, 1] if label == "binary" else [0, 9, 11]
+        assert fitted_labels == [expected, expected, expected_test_fit]
         assert score_labels == [[0, 1, 1]] * 3
         assert (tmp_path / f"model/258/runs/linear-mse-{label}/test_recall.csv").is_file()
 

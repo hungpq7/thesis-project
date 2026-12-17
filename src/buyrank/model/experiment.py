@@ -112,27 +112,39 @@ class Experiment:
             self.models[(algorithm, objective)] = ranker
         return self.models
 
-    def evaluate(self, split="test"):
+    def evaluate(self, split="test", *, algorithm=None, loss=None, label=None):
+        """Load saved ranker parameters and refit for one evaluation split."""
         if split not in ("valid", "test"):
             raise ValueError("split must be valid or test")
+
+        if algorithm is None and loss is None and label is None:
+            report_dir, label = self.report_dir, self.label
+        else:
+            _, report_dir = self._tuning_selection(algorithm, loss, label)
+        params_path = report_dir / "best_params.json"
+        if not params_path.is_file():
+            raise FileNotFoundError(f"Missing ranker parameters at {params_path}. Run exp.run() first.")
+        saved_params = json.loads(params_path.read_text())
+        if not self.datasets:
+            self.load_data()
+        fit_split = "train" if split == "valid" else "valid"
         frame = self.datasets[split]
         scores = pd.DataFrame({"lb_binary": frame["lb_binary"]}, index=frame.index)
         features = [c for c in self.datasets["train"] if c.startswith("ft_")]
-        for (algorithm, objective), params in self.best_params.items():
-            ranker = PurchaseRanker(objective, algorithm, features)
-            ranker.fit(self.datasets["valid" if split == "test" else "train"], params, label=self.label)
-            scores[f"{algorithm}_{objective}"] = ranker.predict(frame)
+        for key, params in saved_params.items():
+            name, objective = key.split("_", 1)
+            ranker = PurchaseRanker(objective, name, features)
+            ranker.fit(self.datasets[fit_split], params, label=label)
+            scores[key] = ranker.predict(frame)
         results = compare_recall([0.05, 0.1, 0.2], scores, true_col="lb_binary", pred_cols=list(scores.columns[1:]))
-        results.to_csv(self.report_dir / f"{split}_recall.csv")
+        results.to_csv(report_dir / f"{split}_recall.csv")
         return results
 
     def run(self, *, algorithm=None, loss=None, label=None):
-        """Run an experiment, optionally filtering by algorithm, loss, or both.
+        """Tune and save one parameter bundle for the selected configurations.
 
         Example: run(algorithm="linear", loss="poisson").
         """
         self._tuning_selection(algorithm, loss, label)
         self.load_data()
-        self.tune(algorithm=algorithm, loss=loss, label=label)
-        self.train()
-        return {"valid": self.evaluate("valid"), "test": self.evaluate("test")}
+        return self.tune(algorithm=algorithm, loss=loss, label=label)
