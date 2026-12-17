@@ -12,3 +12,7 @@ dist/
 /results/
 *.parquet
 *.joblib
+
+/raw_data/
+/preprocessed/
+/model/

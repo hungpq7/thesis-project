@@ -14,10 +14,12 @@ from buyrank.model import Experiment
 
 drive.mount("/content/drive")
 config = ExperimentConfig(target_cat=258)
-exp = Experiment(config, "/content/drive/MyDrive/Master_HUS/FINAL")
+exp = Experiment(config, "/content/drive/MyDrive/ThesisProject")
 results = exp.run()
 display(results["test"])
 ```
+
+The Colab example uses `/content/drive/MyDrive/ThesisProject` with raw Parquet files in `raw_data/`, processed files in `preprocessed/<target_cat>/`, and trained models and metrics in `model/<target_cat>/`.
 
 Run with `use_processed=True` to reuse the three processed Parquet files. Original feature columns are recovered if the new feature category JSON is absent.
 

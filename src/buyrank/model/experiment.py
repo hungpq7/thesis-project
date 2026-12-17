@@ -14,7 +14,8 @@ class Experiment:
     def __init__(self, config, root_dir):
         self.config = config
         self.root_dir = Path(root_dir)
-        self.processed_dir = self.root_dir / "data" / "processed" / str(config.target_cat)
+        self.raw_dir = self.root_dir / "raw_data"
+        self.processed_dir = self.root_dir / "preprocessed" / str(config.target_cat)
         self.model_dir = self.root_dir / "model" / str(config.target_cat)
         self.datasets = {}
         self.best_params = {}
@@ -22,7 +23,7 @@ class Experiment:
         self.models = {}
 
     def prepare_data(self):
-        con = connect(self.root_dir / "data" / "raw")
+        con = connect(self.raw_dir)
         try:
             self.feature_cats = select_feature_categories(con, self.config)
             self.datasets = build_splits(con, self.config, self.feature_cats)
