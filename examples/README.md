@@ -1,3 +1,5 @@
 # Examples
 
-Open `experiment.ipynb` in Colab to reproduce one category. Change `target_cat` for the other categories. The notebook uses the `MyDrive/ThesisProject` directory layout.
+Open [experiment.ipynb](experiment.ipynb) in Colab. Mount Drive, choose a target category, and enable preprocessing on its first run or when data preparation settings change. For later runs, reuse the saved Parquet files and choose one algorithm and loss in the training cell.
+
+The notebook uses `MyDrive/ThesisProject` with `raw_data/`, `preprocessed/`, and `model/`.

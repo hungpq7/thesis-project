@@ -3,6 +3,11 @@
 Thesis research implementation for ranking customers by target category purchase interest.
 
 ## Colab
+
+Open the [experiment notebook](examples/experiment.ipynb) or run the following cells.
+
+### Setup
+
 ```python
 %pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git"
 ```
@@ -15,15 +20,33 @@ from buyrank.model import Experiment
 drive.mount("/content/drive")
 config = ExperimentConfig(target_cat=258)
 exp = Experiment(config, "/content/drive/MyDrive/ThesisProject")
-results = exp.run()
+```
+
+### Prepare data once
+
+Place the raw Parquet files in `ThesisProject/raw_data/`. Run this cell on the first use of a category and whenever the raw data, cutoffs, feature or label windows, or affinity settings change.
+
+```python
+exp.prepare_data()
+```
+
+This writes `df_train.parquet`, `df_valid.parquet`, `df_test.parquet`, and `feature_cats.json` to `ThesisProject/preprocessed/<target_cat>/`. Rebuild files produced under the previous affinity policy.
+
+### Run one configuration
+
+After setup, run this cell in any Colab session with the prepared files on Drive.
+
+```python
+results = exp.run(use_processed=True, algorithm="lightgbm", loss="poisson")
+display(results["valid"])
 display(results["test"])
 ```
 
-The Colab example uses `/content/drive/MyDrive/ThesisProject` with raw Parquet files in `raw_data/`, processed files in `preprocessed/<target_cat>/`, and trained models and metrics in `model/<target_cat>/`.
+Set `algorithm` to `linear` or `lightgbm`, and `loss` to `logistic`, `mse`, or `poisson`. Change either selection or the tuning budget and reuse the same Parquet files. Omitting either filter runs all options for that dimension.
 
-Run with `use_processed=True` to reuse the three processed Parquet files. Original feature columns are recovered if the new feature category JSON is absent.
+Models are saved under `ThesisProject/model/<target_cat>/<ALGORITHM>/<OBJECTIVE>/`. Filtered runs write parameters and Recall reports to `ThesisProject/model/<target_cat>/runs/<algorithm>-<loss>/`. Only reload trusted Joblib artifacts.
 
-The six algorithm/objective pairs use the source notebook's search space and validation Recall@20%. Each Linear configuration uses 10 trials, including 5 TPE startup trials. Each LightGBM configuration uses 30 trials, including 10 startup trials. Validation evaluation refits on train; test evaluation refits on validation only, as in the notebook. Affinity uses six periods by default. The latest starts at `cutoff_train - horizon_days`, so its target window ends the day before `cutoff_train`. Rebuild processed Parquet with `exp.prepare_data()` if it was generated with the previous affinity policy. No dataset or models are bundled. Data and outputs reside under the supplied root. Only reload trusted joblib artifacts.
+Each Linear configuration uses 10 trials, including 5 TPE startup trials. Each LightGBM configuration uses 30 trials, including 10 startup trials. Tuning uses validation Recall@20%. Validation evaluation refits on train, and test evaluation refits on validation. The default six affinity periods use target windows ending before the training cutoff.
 
 ## Development
 ```bash
