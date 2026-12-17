@@ -17,6 +17,7 @@ class Experiment:
         self.raw_dir = self.root_dir / "raw_data"
         self.processed_dir = self.root_dir / "preprocessed" / str(config.target_cat)
         self.model_dir = self.root_dir / "model" / str(config.target_cat)
+        self.report_dir = self.model_dir
         self.datasets = {}
         self.best_params = {}
         self.studies = {}
@@ -36,25 +37,55 @@ class Experiment:
         self.datasets, self.feature_cats = load_dataset(self.processed_dir)
         return self.datasets
 
-    def tune(self):
-        budgets = (
-            ("LINEAR", self.config.n_trials_linear, self.config.n_startup_trials_linear),
-            ("LIGHTGBM", self.config.n_trials_lightgbm, self.config.n_startup_trials_lightgbm),
+    def _tuning_selection(self, algorithm, loss):
+        budgets = {
+            "LINEAR": (self.config.n_trials_linear, self.config.n_startup_trials_linear),
+            "LIGHTGBM": (self.config.n_trials_lightgbm, self.config.n_startup_trials_lightgbm),
+        }
+        objectives = {"logistic": "CLASSIFICATION", "mse": "REGRESSION", "poisson": "POISSON"}
+        algorithm = algorithm.strip().upper() if algorithm is not None else None
+        loss = loss.strip().lower() if loss is not None else None
+        if algorithm is not None and algorithm not in budgets:
+            raise ValueError("algorithm must be 'linear' or 'lightgbm'")
+        if loss is not None and loss not in objectives:
+            raise ValueError("loss must be 'logistic', 'mse', or 'poisson'")
+
+        algorithms = [algorithm] if algorithm is not None else budgets
+        selected_objectives = [objectives[loss]] if loss is not None else objectives.values()
+        configurations = [
+            (name, objective, *budgets[name])
+            for name in algorithms
+            for objective in selected_objectives
+        ]
+        report_dir = self.model_dir
+        if algorithm is not None or loss is not None:
+            algorithm_name = algorithm.lower() if algorithm is not None else "all"
+            report_dir = self.model_dir / "runs" / f"{algorithm_name}-{loss or 'all'}"
+        return configurations, report_dir
+
+    def tune(self, *, algorithm=None, loss=None):
+        """Tune selected configurations, using all options for each omitted filter."""
+        configurations, report_dir = self._tuning_selection(algorithm, loss)
+        best_params = {}
+        studies = {}
+        for name, objective, trials, startup_trials in configurations:
+            best_params[name, objective], studies[name, objective] = tune_ranker(
+                self.datasets["train"],
+                self.datasets["valid"],
+                objective,
+                name,
+                n_trials=trials,
+                random_state=self.config.random_state,
+                n_startup_trials=startup_trials,
+            )
+        report_dir.mkdir(parents=True, exist_ok=True)
+        (report_dir / "best_params.json").write_text(
+            json.dumps({"_".join(key): params for key, params in best_params.items()}, indent=2)
         )
-        for algorithm, trials, startup_trials in budgets:
-            for objective in ("CLASSIFICATION", "REGRESSION", "POISSON"):
-                key = (algorithm, objective)
-                self.best_params[key], self.studies[key] = tune_ranker(
-                    self.datasets["train"],
-                    self.datasets["valid"],
-                    objective,
-                    algorithm,
-                    n_trials=trials,
-                    random_state=self.config.random_state,
-                    n_startup_trials=startup_trials,
-                )
-        self.model_dir.mkdir(parents=True, exist_ok=True)
-        (self.model_dir / "best_params.json").write_text(json.dumps({"_".join(k): v for k,v in self.best_params.items()}, indent=2))
+        self.report_dir = report_dir
+        self.best_params = best_params
+        self.studies = studies
+        self.models = {}
         return self.best_params
 
     def train(self):
@@ -77,11 +108,16 @@ class Experiment:
             ranker.fit(self.datasets["valid" if split == "test" else "train"], params)
             scores[f"{algorithm}_{objective}"] = ranker.predict(frame)
         results = compare_recall([0.05, 0.1, 0.2], scores, pred_cols=list(scores.columns[1:]))
-        results.to_csv(self.model_dir / f"{split}_recall.csv")
+        results.to_csv(self.report_dir / f"{split}_recall.csv")
         return results
 
-    def run(self, *, use_processed=False):
+    def run(self, *, use_processed=False, algorithm=None, loss=None):
+        """Run an experiment, optionally filtering by algorithm, loss, or both.
+
+        Example: run(use_processed=True, algorithm="linear", loss="poisson").
+        """
+        self._tuning_selection(algorithm, loss)
         self.load_data() if use_processed else self.prepare_data()
-        self.tune()
+        self.tune(algorithm=algorithm, loss=loss)
         self.train()
         return {"valid": self.evaluate("valid"), "test": self.evaluate("test")}
