@@ -14,7 +14,7 @@ class ExperimentConfig:
     lookback_days: int = 30
     horizon_days: int = 14
     affinity_lookback_days: int = 28
-    affinity_periods: int = 10
+    affinity_periods: int = 6
     n_feature_categories: int = 100
     n_trials_linear: int = 10
     n_trials_lightgbm: int = 50
