@@ -1,4 +1,6 @@
 """Optuna search space and validation recall optimization."""
+from time import perf_counter
+
 import optuna
 from .ranker import PurchaseRanker
 from .metrics import recall_at_k
@@ -36,5 +38,7 @@ def tune_ranker(df_train, df_valid, objective, algorithm, n_trials, random_state
         return float(recall_at_k(df_valid[binary_col], ranker.predict(df_valid), top_k=0.2))
     sampler = optuna.samplers.TPESampler(seed=random_state, n_startup_trials=n_startup_trials)
     study = optuna.create_study(direction="maximize", sampler=sampler)
+    started = perf_counter()
     study.optimize(objective_fn, n_trials=n_trials)
+    study.set_user_attr("seconds", perf_counter() - started)
     return suggest_params(optuna.trial.FixedTrial(study.best_params), algorithm), study

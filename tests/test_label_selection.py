@@ -64,6 +64,10 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         monkeypatch.setattr(evaluator, "load_data", lambda: evaluator.datasets.update(
             train=df, valid=validation, test=df
         ))
+        with pytest.raises(FileNotFoundError, match="refit"):
+            evaluator.evaluate("valid", **selection)
+        evaluator.refit("valid", **selection)
+        evaluator.refit("test", **selection)
         evaluator.evaluate("valid", **selection)
         evaluator.evaluate("test", **selection)
         expected_test_fit = [0, 1, 1] if label == "binary" else [0, 9, 11]
@@ -76,7 +80,7 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         fresh.evaluate("valid", **selection)
         fresh.evaluate("test", **selection)
         assert fitted_labels == [expected, expected, expected_test_fit]
-        fresh.evaluate("test", refit=True, **selection)
+        fresh.refit("test", **selection)
         assert fitted_labels[-2:] == [expected_test_fit] * 2
         assert len(fitted_labels) == 4
         assert (tmp_path / f"model/258/runs/linear-mse-{label}/test_recall.csv").is_file()

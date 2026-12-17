@@ -41,16 +41,19 @@ selection = dict(algorithm="lightgbm", objective="poisson", label="count")
 best_params = exp.run(**selection)
 ```
 
-`run()` loads the prepared splits and tunes the selected configurations. It returns the parameter set and updates one shared `model/best_params.csv` file with the columns `product,label,objective,algorithm,param_name,param_value`. Each tuning run replaces the parameter set for its selected combinations. Other combinations stay in the file. `param_value` uses JSON encoding to preserve its type. This includes tuning fits. Call `evaluate()` separately to run the final refits and score the splits. If prepared data is missing, run `exp.prepare_data()` first.
+`run()` loads the prepared splits and tunes the selected configurations. It returns the parameter set and updates one shared `model/best_params.csv` file with the columns `product,label,objective,algorithm,param_name,param_value,seconds`. Each tuning run replaces the parameter set for its selected combinations. Other combinations stay in the file. `param_value` uses JSON encoding to preserve its type. `seconds` records the wall-clock duration of the full Optuna search and repeats on each row for the same configuration. Rows from older CSVs can have a blank duration. This includes tuning fits. Call `refit()` to save fitted rankers, then `evaluate()` to score the splits. If prepared data is missing, run `exp.prepare_data()` first.
 
-### Evaluate from saved parameters
+### Refit, then evaluate from saved models
 
 ```python
+exp.refit("valid", **selection)
+exp.refit("test", **selection)
+
 display(exp.evaluate("valid", **selection))
 display(exp.evaluate("test", **selection))
 ```
 
-Reuse the same selection after setup in a new session to load the same bundle. On first evaluation, validation fits on train and test fits on validation. Each fitted ranker is saved under `model/<product>/<ALGORITHM>/<OBJECTIVE>/<label>/<split>/ranker.joblib`. Later evaluations load the saved ranker if parameters, feature columns, and the training Parquet modification time match. Use `exp.evaluate("test", **selection, refit=True)` to force a new fit and overwrite that split’s saved ranker. Only load Joblib artifacts you trust. Recall always uses `lb_binary`. An explicit `label` chooses the fitting target. Logistic requires binary labels. MSE and Poisson accept either binary or count labels. If omitted, Logistic uses binary and MSE and Poisson use count.
+Reuse the same selection after setup in a new session to load the same bundle. `refit('valid')` fits on train and `refit('test')` fits on validation. Rankers are saved under `model/<product>/<ALGORITHM>/<OBJECTIVE>/<label>/<split>/ranker.joblib`. In later sessions, call `evaluate()` directly with the same selection. If a ranker is missing or stale, run `refit()` for that split again. Only load Joblib artifacts you trust. Recall always uses `lb_binary`. An explicit `label` chooses the fitting target. Logistic requires binary labels. MSE and Poisson accept either binary or count labels. If omitted, Logistic uses binary and MSE and Poisson use count.
 
 Filtered runs save Recall reports under `model/<product>/runs/<algorithm>-<objective>[-<label>]/` relative to `project_root`. An unfiltered run uses `model/<product>/`.
 

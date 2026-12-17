@@ -95,7 +95,7 @@ class Experiment:
                 n_startup_trials=startup_trials,
                 label=fit_label,
             )
-        save_params(self.params_path, best_params)
+        save_params(self.params_path, best_params, {key: study.user_attrs["seconds"] for key, study in studies.items()})
         self.report_dir = report_dir
         self.selection = (algorithm, objective, label)
         self.best_params = best_params
@@ -114,8 +114,7 @@ class Experiment:
             self.models[key] = ranker
         return self.models
 
-    def evaluate(self, split="test", *, algorithm=None, objective=None, label=None, refit=False):
-        """Score one split with a saved ranker, fitting a new one when needed."""
+    def _evaluation_context(self, split, algorithm, objective, label):
         if split not in ("valid", "test"):
             raise ValueError("split must be valid or test")
 
@@ -139,26 +138,47 @@ class Experiment:
             )
         self.load_data()
         fit_split = "train" if split == "valid" else "valid"
-        frame = self.datasets[split]
-        scores = pd.DataFrame({"lb_binary": frame["lb_binary"]}, index=frame.index)
+        fit_path = self.processed_dir / f"df_{fit_split}.parquet"
+        fit_version = fit_path.stat().st_mtime_ns if fit_path.is_file() else None
         features = [c for c in self.datasets["train"] if c.startswith("ft_")]
+        return configurations, report_dir, saved_params, fit_split, fit_version, features
+
+    def _evaluation_model_path(self, key, split):
+        _, label, objective, algorithm = key
+        return self.model_dir / algorithm.upper() / OBJECTIVES[objective] / label / split / "ranker.joblib"
+
+    def refit(self, split="test", *, algorithm=None, objective=None, label=None):
+        """Fit rankers for a split using tuned parameters, then save them."""
+        configurations, _, saved_params, fit_split, fit_version, features = self._evaluation_context(
+            split, algorithm, objective, label
+        )
+        paths = {}
         for key in configurations:
             _, fit_label, selected, name = key
-            model_path = self.model_dir / name.upper() / OBJECTIVES[selected] / fit_label / split / "ranker.joblib"
-            fit_path = self.processed_dir / f"df_{fit_split}.parquet"
-            fit_version = fit_path.stat().st_mtime_ns if fit_path.is_file() else None
-            params = saved_params[key]
-            ranker = None
-            if not refit and model_path.is_file():
-                cached = PurchaseRanker.load(model_path)
-                if (cached.params_ == params and cached.ft_cols == features
-                        and getattr(cached, "fit_data_version_", None) == fit_version):
-                    ranker = cached
-            if ranker is None:
-                ranker = PurchaseRanker(OBJECTIVES[selected], name.upper(), features)
-                ranker.fit(self.datasets[fit_split], params, label=fit_label)
-                ranker.fit_data_version_ = fit_version
-                ranker.save(model_path)
+            ranker = PurchaseRanker(OBJECTIVES[selected], name.upper(), features)
+            ranker.fit(self.datasets[fit_split], saved_params[key], label=fit_label)
+            ranker.fit_data_version_ = fit_version
+            model_path = self._evaluation_model_path(key, split)
+            ranker.save(model_path)
+            paths[key] = model_path
+        return paths
+
+    def evaluate(self, split="test", *, algorithm=None, objective=None, label=None):
+        """Load saved rankers and calculate binary Recall on one split."""
+        configurations, report_dir, saved_params, _, fit_version, features = self._evaluation_context(
+            split, algorithm, objective, label
+        )
+        frame = self.datasets[split]
+        scores = pd.DataFrame({"lb_binary": frame["lb_binary"]}, index=frame.index)
+        for key in configurations:
+            _, _, selected, name = key
+            model_path = self._evaluation_model_path(key, split)
+            if not model_path.is_file():
+                raise FileNotFoundError(f"Missing ranker at {model_path}. Run exp.refit({split!r}) with the same selection.")
+            ranker = PurchaseRanker.load(model_path)
+            if (ranker.params_ != saved_params[key] or ranker.ft_cols != features
+                    or getattr(ranker, "fit_data_version_", None) != fit_version):
+                raise ValueError(f"Saved ranker is stale at {model_path}. Run exp.refit({split!r}) with the same selection.")
             scores[f"{name}_{selected}"] = ranker.predict(frame)
         report_dir.mkdir(parents=True, exist_ok=True)
         results = compare_recall([0.05, 0.1, 0.2], scores, true_col="lb_binary", pred_cols=list(scores.columns[1:]))
