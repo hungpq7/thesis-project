@@ -48,9 +48,9 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
     for label, expected in (("binary", [0, 1, 1]), ("count", [0, 3, 7])):
         fitted_labels.clear()
         score_labels.clear()
-        selection = dict(algorithm="linear", loss="mse", label=label)
+        selection = dict(algorithm="linear", objective="mse", label=label)
         best_params = exp.run(**selection)
-        assert list(best_params) == [("LINEAR", "REGRESSION")]
+        assert list(best_params) == [(258, label, "mse", "linear")]
         assert fitted_labels == [expected]
         assert score_labels == [[0, 1, 1]]
         evaluator = Experiment(exp.config, tmp_path)
@@ -66,7 +66,7 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         assert (tmp_path / f"model/258/runs/linear-mse-{label}/test_recall.csv").is_file()
 
     with pytest.raises(ValueError, match="Logistic"):
-        exp.run(algorithm="linear", loss="logistic", label="count")
+        exp.run(algorithm="linear", objective="logistic", label="count")
 
 
 def test_load_legacy_label_columns(tmp_path):
@@ -79,7 +79,7 @@ def test_load_legacy_label_columns(tmp_path):
 def test_run_reports_missing_parquet(tmp_path):
     exp = Experiment(ExperimentConfig(), tmp_path)
     with pytest.raises(FileNotFoundError) as exc:
-        exp.run(algorithm="linear", loss="mse")
+        exp.run(algorithm="linear", objective="mse")
     assert "exp.prepare_data()" in str(exc.value)
     for split in ("train", "valid", "test"):
         assert str(exp.processed_dir / f"df_{split}.parquet") in str(exc.value)

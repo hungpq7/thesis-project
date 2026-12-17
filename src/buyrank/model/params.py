@@ -1,0 +1,36 @@
+"""Persistence for tuned ranker parameters."""
+import csv
+import json
+from tempfile import NamedTemporaryFile
+
+
+FIELDS = ("product", "label", "objective", "algorithm", "param_name", "param_value")
+
+
+def load_params(path):
+    if not path.exists():
+        return {}
+    params = {}
+    with path.open(newline="", encoding="utf-8") as stream:
+        for row in csv.DictReader(stream):
+            key = (int(row["product"]), row["label"], row["objective"], row["algorithm"])
+            params.setdefault(key, {})[row["param_name"]] = json.loads(row["param_value"])
+    return params
+
+
+def save_params(path, updates):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    params = load_params(path)
+    params.update(updates)
+    with NamedTemporaryFile(mode="w", newline="", encoding="utf-8", dir=path.parent, delete=False) as stream:
+        temporary_path = path.parent / stream.name
+        try:
+            writer = csv.writer(stream)
+            writer.writerow(FIELDS)
+            for key, values in sorted(params.items()):
+                for param_name, param_value in sorted(values.items()):
+                    writer.writerow((*key, param_name, json.dumps(param_value)))
+            stream.close()
+            temporary_path.replace(path)
+        finally:
+            temporary_path.unlink(missing_ok=True)

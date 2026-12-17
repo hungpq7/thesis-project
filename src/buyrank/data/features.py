@@ -5,15 +5,15 @@ from .labels import build_labels
 def build_cohort(con, cutoff):
     return con.execute("SELECT DISTINCT client_id FROM product_buy WHERE CAST(timestamp AS DATE) < ?", [pd.Timestamp(cutoff).date()]).df()
 
-def build_features(con, cutoff, target_cat, feature_cats, lookback_days=30):
+def build_features(con, cutoff, product, feature_cats, lookback_days=30):
     cutoff = pd.Timestamp(cutoff).date()
     start = cutoff - pd.Timedelta(days=lookback_days)
-    target_cat = int(target_cat)
+    product = int(product)
     feature_cats = [int(c) for c in feature_cats]
     cart = con.execute(f"""
         SELECT client_id,
-        COUNT(CASE WHEN action_type = 'add' THEN 1 END) AS ft_cat_{target_cat}_add_cart_count,
-        COUNT(CASE WHEN action_type = 'remove' THEN 1 END) AS ft_cat_{target_cat}_remove_cart_count
+        COUNT(CASE WHEN action_type = 'add' THEN 1 END) AS ft_cat_{product}_add_cart_count,
+        COUNT(CASE WHEN action_type = 'remove' THEN 1 END) AS ft_cat_{product}_remove_cart_count
         FROM (
           SELECT client_id, sku, timestamp, 'add' AS action_type FROM add_to_cart
           UNION ALL
@@ -21,7 +21,7 @@ def build_features(con, cutoff, target_cat, feature_cats, lookback_days=30):
         ) c JOIN product_properties pp ON c.sku = pp.sku
         WHERE pp.category = ? AND CAST(c.timestamp AS DATE) >= ? AND CAST(c.timestamp AS DATE) < ?
         GROUP BY client_id
-    """, [target_cat, start, cutoff]).df()
+    """, [product, start, cutoff]).df()
     base = build_cohort(con, cutoff).merge(cart, on="client_id", how="left")
     if feature_cats:
         expr = ", ".join(f"COUNT(CASE WHEN pp.category = {cat} THEN 1 END) AS ft_cat_{cat}_buy_count" for cat in feature_cats)
@@ -36,12 +36,12 @@ def build_features(con, cutoff, target_cat, feature_cats, lookback_days=30):
     base[cols] = base[cols].fillna(0).astype(int)
     return base
 
-def build_dataset(con, cutoff, target_cat, feature_cats, lookback_days=30, horizon_days=14):
-    df = build_features(con, cutoff, target_cat, feature_cats, lookback_days)
-    df = df.merge(build_labels(con, cutoff, target_cat, horizon_days), on="client_id", how="left")
+def build_dataset(con, cutoff, product, feature_cats, lookback_days=30, horizon_days=14):
+    df = build_features(con, cutoff, product, feature_cats, lookback_days)
+    df = df.merge(build_labels(con, cutoff, product, horizon_days), on="client_id", how="left")
     df[["lb_count", "lb_binary"]] = df[["lb_count", "lb_binary"]].fillna(0).astype(int)
     return df.set_index("client_id")
 
 def build_splits(con, config, feature_cats):
-    return {name: build_dataset(con, cutoff, config.target_cat, feature_cats, config.lookback_days, config.horizon_days)
+    return {name: build_dataset(con, cutoff, config.product, feature_cats, config.lookback_days, config.horizon_days)
             for name, cutoff in (("train", config.cutoff_train), ("valid", config.cutoff_valid), ("test", config.cutoff_test))}

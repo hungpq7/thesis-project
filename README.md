@@ -19,7 +19,7 @@ from buyrank import ExperimentConfig
 from buyrank.model import Experiment
 
 drive.mount("/content/drive")
-config = ExperimentConfig(target_cat=258)
+config = ExperimentConfig(product=258)
 project_root = Path("/content/drive/MyDrive") / input("Project folder or absolute path: ").strip()
 exp = Experiment(config, project_root)
 ```
@@ -32,16 +32,16 @@ For this project, enter `ThesisProject` at the prompt. Place the raw Parquet fil
 exp.prepare_data()
 ```
 
-This writes `df_train.parquet`, `df_valid.parquet`, `df_test.parquet`, and `feature_cats.json` to `preprocessed/<target_cat>/` under `project_root`. Rebuild files produced under the previous affinity policy.
+This writes `df_train.parquet`, `df_valid.parquet`, `df_test.parquet`, and `feature_cats.json` to `preprocessed/<product>/` under `project_root`. Rebuild files produced under the previous affinity policy.
 
 ### Tune and save parameters
 
 ```python
-selection = dict(algorithm="lightgbm", loss="poisson", label="count")
+selection = dict(algorithm="lightgbm", objective="poisson", label="count")
 best_params = exp.run(**selection)
 ```
 
-`run()` loads the prepared splits and tunes the selected configurations. It returns the parameter set and writes one `best_params.json` bundle for the selected rankers. This includes tuning fits. Call `evaluate()` separately to run the final refits and score the splits. If prepared data is missing, run `exp.prepare_data()` first.
+`run()` loads the prepared splits and tunes the selected configurations. It returns the parameter set and updates one shared `model/best_params.csv` file with the columns `product,label,objective,algorithm,param_name,param_value`. Each tuning run replaces the parameter set for its selected combinations. Other combinations stay in the file. `param_value` uses JSON encoding to preserve its type. This includes tuning fits. Call `evaluate()` separately to run the final refits and score the splits. If prepared data is missing, run `exp.prepare_data()` first.
 
 ### Evaluate from saved parameters
 
@@ -52,7 +52,7 @@ display(exp.evaluate("test", **selection))
 
 Reuse the same selection after setup in a new session to load the same bundle. Validation fits on train and scores validation. Test fits on validation and scores test. Recall always uses `lb_binary`. An explicit `label` chooses the fitting target. Logistic requires binary labels. MSE and Poisson accept either binary or count labels. If omitted, Logistic uses binary and MSE and Poisson use count.
 
-Filtered runs save parameters and Recall reports under `model/<target_cat>/runs/<algorithm>-<loss>[-<label>]/` relative to `project_root`. An unfiltered run uses `model/<target_cat>/`.
+Filtered runs save Recall reports under `model/<product>/runs/<algorithm>-<objective>[-<label>]/` relative to `project_root`. An unfiltered run uses `model/<product>/`.
 
 Each Linear configuration uses 10 trials, including 5 TPE startup trials. Each LightGBM configuration uses 30 trials, including 10 startup trials. Tuning uses validation Recall@20%. The default six affinity periods use target windows ending before the training cutoff.
 

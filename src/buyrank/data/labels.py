@@ -1,7 +1,7 @@
 """Binary and count labels for a prediction window."""
 import pandas as pd
 
-def build_labels(con, cutoff, target_cat, horizon_days=14):
+def build_labels(con, cutoff, product, horizon_days=14):
     start = pd.Timestamp(cutoff).date()
     end = start + pd.Timedelta(days=horizon_days)
     return con.execute("""
@@ -10,4 +10,4 @@ def build_labels(con, cutoff, target_cat, horizon_days=14):
         WHERE pp.category = ? AND CAST(pb.timestamp AS DATE) >= ?
           AND CAST(pb.timestamp AS DATE) < ?
         GROUP BY pb.client_id
-    """, [int(target_cat), start, end]).df()
+    """, [int(product), start, end]).df()

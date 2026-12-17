@@ -9,16 +9,21 @@ from ..data.features import build_splits
 from .ranker import PurchaseRanker
 from .tuning import tune_ranker
 from .metrics import compare_recall
+from .params import load_params, save_params
+
+
+OBJECTIVES = {"logistic": "CLASSIFICATION", "mse": "REGRESSION", "poisson": "POISSON"}
 
 class Experiment:
     def __init__(self, config, root_dir):
         self.config = config
         self.root_dir = Path(root_dir)
         self.raw_dir = self.root_dir / "raw_data"
-        self.processed_dir = self.root_dir / "preprocessed" / str(config.target_cat)
-        self.model_dir = self.root_dir / "model" / str(config.target_cat)
+        self.processed_dir = self.root_dir / "preprocessed" / str(config.product)
+        self.model_dir = self.root_dir / "model" / str(config.product)
+        self.params_path = self.model_dir.parent / "best_params.csv"
         self.report_dir = self.model_dir
-        self.label = None
+        self.selection = (None, None, None)
         self.datasets = {}
         self.best_params = {}
         self.studies = {}
@@ -38,63 +43,61 @@ class Experiment:
         self.datasets, self.feature_cats = load_dataset(self.processed_dir)
         return self.datasets
 
-    def _tuning_selection(self, algorithm, loss, label):
+    def _tuning_selection(self, algorithm, objective, label):
         budgets = {
-            "LINEAR": (self.config.n_trials_linear, self.config.n_startup_trials_linear),
-            "LIGHTGBM": (self.config.n_trials_lightgbm, self.config.n_startup_trials_lightgbm),
+            "linear": (self.config.n_trials_linear, self.config.n_startup_trials_linear),
+            "lightgbm": (self.config.n_trials_lightgbm, self.config.n_startup_trials_lightgbm),
         }
-        objectives = {"logistic": "CLASSIFICATION", "mse": "REGRESSION", "poisson": "POISSON"}
-        algorithm = algorithm.strip().upper() if algorithm is not None else None
-        loss = loss.strip().lower() if loss is not None else None
+        algorithm = algorithm.strip().lower() if algorithm is not None else None
+        objective = objective.strip().lower() if objective is not None else None
         if algorithm is not None and algorithm not in budgets:
             raise ValueError("algorithm must be 'linear' or 'lightgbm'")
-        if loss is not None and loss not in objectives:
-            raise ValueError("loss must be 'logistic', 'mse', or 'poisson'")
+        if objective is not None and objective not in OBJECTIVES:
+            raise ValueError("objective must be 'logistic', 'mse', or 'poisson'")
 
         if label is not None and label not in ("binary", "count"):
             raise ValueError("label must be 'binary' or 'count'")
-        if loss == "logistic" and label == "count":
-            raise ValueError("Logistic loss requires label='binary'")
+        if objective == "logistic" and label == "count":
+            raise ValueError("Logistic objective requires label='binary'")
 
         algorithms = [algorithm] if algorithm is not None else budgets
-        selected_objectives = [objectives[loss]] if loss is not None else objectives.values()
+        selected_objectives = [objective] if objective is not None else OBJECTIVES
         configurations = [
-            (name, objective, *budgets[name])
+            (int(self.config.product), label or ("binary" if selected == "logistic" else "count"), selected, name)
             for name in algorithms
-            for objective in selected_objectives
-            if label != "count" or objective != "CLASSIFICATION"
+            for selected in selected_objectives
+            if label != "count" or selected != "logistic"
         ]
         report_dir = self.model_dir
-        if algorithm is not None or loss is not None or label is not None:
+        if algorithm is not None or objective is not None or label is not None:
             algorithm_name = algorithm.lower() if algorithm is not None else "all"
-            run_name = f"{algorithm_name}-{loss or 'all'}"
+            run_name = f"{algorithm_name}-{objective or 'all'}"
             if label is not None:
                 run_name += f"-{label}"
             report_dir = self.model_dir / "runs" / run_name
-        return configurations, report_dir
+        return configurations, report_dir, budgets
 
-    def tune(self, *, algorithm=None, loss=None, label=None):
+    def tune(self, *, algorithm=None, objective=None, label=None):
         """Tune selected configurations, using all options for each omitted filter."""
-        configurations, report_dir = self._tuning_selection(algorithm, loss, label)
+        configurations, report_dir, budgets = self._tuning_selection(algorithm, objective, label)
         best_params = {}
         studies = {}
-        for name, objective, trials, startup_trials in configurations:
-            best_params[name, objective], studies[name, objective] = tune_ranker(
+        for key in configurations:
+            _, fit_label, selected, name = key
+            trials, startup_trials = budgets[name]
+            best_params[key], studies[key] = tune_ranker(
                 self.datasets["train"],
                 self.datasets["valid"],
-                objective,
-                name,
+                OBJECTIVES[selected],
+                name.upper(),
                 n_trials=trials,
                 random_state=self.config.random_state,
                 n_startup_trials=startup_trials,
-                label=label,
+                label=fit_label,
             )
-        report_dir.mkdir(parents=True, exist_ok=True)
-        (report_dir / "best_params.json").write_text(
-            json.dumps({"_".join(key): params for key, params in best_params.items()}, indent=2)
-        )
+        save_params(self.params_path, best_params)
         self.report_dir = report_dir
-        self.label = label
+        self.selection = (algorithm, objective, label)
         self.best_params = best_params
         self.studies = studies
         self.models = {}
@@ -102,49 +105,59 @@ class Experiment:
 
     def train(self):
         features = [c for c in self.datasets["train"] if c.startswith("ft_")]
-        for (algorithm, objective), params in self.best_params.items():
-            ranker = PurchaseRanker(objective, algorithm, features)
-            ranker.fit(self.datasets["train"], params, label=self.label)
-            model_dir = self.model_dir / algorithm / objective
-            if self.label is not None:
-                model_dir = model_dir / self.label
+        for key, params in self.best_params.items():
+            _, label, objective, algorithm = key
+            ranker = PurchaseRanker(OBJECTIVES[objective], algorithm.upper(), features)
+            ranker.fit(self.datasets["train"], params, label=label)
+            model_dir = self.model_dir / algorithm.upper() / OBJECTIVES[objective] / label
             ranker.save(model_dir / "ranker.joblib")
-            self.models[(algorithm, objective)] = ranker
+            self.models[key] = ranker
         return self.models
 
-    def evaluate(self, split="test", *, algorithm=None, loss=None, label=None):
+    def evaluate(self, split="test", *, algorithm=None, objective=None, label=None):
         """Load saved ranker parameters and refit for one evaluation split."""
         if split not in ("valid", "test"):
             raise ValueError("split must be valid or test")
 
-        if algorithm is None and loss is None and label is None:
-            report_dir, label = self.report_dir, self.label
-        else:
-            _, report_dir = self._tuning_selection(algorithm, loss, label)
-        params_path = report_dir / "best_params.json"
-        if not params_path.is_file():
-            raise FileNotFoundError(f"Missing ranker parameters at {params_path}. Run exp.run() first.")
-        saved_params = json.loads(params_path.read_text())
+        if algorithm is None and objective is None and label is None:
+            algorithm, objective, label = self.selection
+        configurations, report_dir, _ = self._tuning_selection(algorithm, objective, label)
+        saved_params = load_params(self.params_path)
+        missing = [key for key in configurations if key not in saved_params]
+        legacy_path = report_dir / "best_params.json"
+        if missing and legacy_path.is_file():
+            legacy_params = json.loads(legacy_path.read_text())
+            for key in missing:
+                _, _, selected, name = key
+                legacy_key = f"{name.upper()}_{OBJECTIVES[selected]}"
+                if legacy_key in legacy_params:
+                    saved_params[key] = legacy_params[legacy_key]
+            missing = [key for key in missing if key not in saved_params]
+        if missing:
+            raise FileNotFoundError(
+                f"Missing fitted parameters in {self.params_path} for {missing}. Run exp.run() first."
+            )
         if not self.datasets:
             self.load_data()
         fit_split = "train" if split == "valid" else "valid"
         frame = self.datasets[split]
         scores = pd.DataFrame({"lb_binary": frame["lb_binary"]}, index=frame.index)
         features = [c for c in self.datasets["train"] if c.startswith("ft_")]
-        for key, params in saved_params.items():
-            name, objective = key.split("_", 1)
-            ranker = PurchaseRanker(objective, name, features)
-            ranker.fit(self.datasets[fit_split], params, label=label)
-            scores[key] = ranker.predict(frame)
+        for key in configurations:
+            _, fit_label, selected, name = key
+            ranker = PurchaseRanker(OBJECTIVES[selected], name.upper(), features)
+            ranker.fit(self.datasets[fit_split], saved_params[key], label=fit_label)
+            scores[f"{name}_{selected}"] = ranker.predict(frame)
+        report_dir.mkdir(parents=True, exist_ok=True)
         results = compare_recall([0.05, 0.1, 0.2], scores, true_col="lb_binary", pred_cols=list(scores.columns[1:]))
         results.to_csv(report_dir / f"{split}_recall.csv")
         return results
 
-    def run(self, *, algorithm=None, loss=None, label=None):
+    def run(self, *, algorithm=None, objective=None, label=None):
         """Tune and save one parameter bundle for the selected configurations.
 
-        Example: run(algorithm="linear", loss="poisson").
+        Example: run(algorithm="linear", objective="poisson").
         """
-        self._tuning_selection(algorithm, loss, label)
+        self._tuning_selection(algorithm, objective, label)
         self.load_data()
-        return self.tune(algorithm=algorithm, loss=loss, label=label)
+        return self.tune(algorithm=algorithm, objective=objective, label=label)

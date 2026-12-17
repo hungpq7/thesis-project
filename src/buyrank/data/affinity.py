@@ -2,16 +2,16 @@
 from datetime import timedelta
 import pandas as pd
 
-def get_category_affinity(con, target_date_str: str, target_cat: int, lookback_days=28, horizon_days=14) -> pd.DataFrame:
+def get_category_affinity(con, target_date_str: str, product: int, lookback_days=28, horizon_days=14) -> pd.DataFrame:
     """
-    Calculates category affinity based on buyers of target_cat, excluding target_cat itself.
+    Calculates category affinity based on buyers of product, excluding product itself.
 
     Input:
       target_date_str: A string date in 'YYYY-MM-DD' format (e.g. CUTOFF_TRAIN).
     Output:
       A pandas DataFrame with columns ['category', 'buyer_count'].
     """
-    target_cat = int(target_cat)
+    product = int(product)
     T = pd.to_datetime(target_date_str)
     period_target_start = T
     period_target_end = T + timedelta(days=horizon_days - 1)
@@ -24,7 +24,7 @@ def get_category_affinity(con, target_date_str: str, target_cat: int, lookback_d
     SELECT DISTINCT pb.client_id
     FROM product_buy pb
     JOIN product_properties pp ON pb.sku = pp.sku
-    WHERE pp.category = {target_cat}
+    WHERE pp.category = {product}
       AND CAST(pb.timestamp AS DATE) >= '{period_target_start.strftime('%Y-%m-%d')}'
       AND CAST(pb.timestamp AS DATE) <= '{period_target_end.strftime('%Y-%m-%d')}'
     """
@@ -36,7 +36,7 @@ def get_category_affinity(con, target_date_str: str, target_cat: int, lookback_d
     # Register the temporary table in DuckDB
     con.register('cat_target_buyers_tmp', cat_target_buyers_df)
 
-    # 2. Query other categories bought by these clients in the [T-28, T-1] lookback period (excluding target_cat)
+    # 2. Query other categories bought by these clients in the [T-28, T-1] lookback period (excluding product)
     affinity_query = f"""
     SELECT
         pp.category,
@@ -46,7 +46,7 @@ def get_category_affinity(con, target_date_str: str, target_cat: int, lookback_d
     JOIN cat_target_buyers_tmp ctb ON pb.client_id = ctb.client_id
     WHERE CAST(pb.timestamp AS DATE) >= '{lookback_start.strftime('%Y-%m-%d')}'
       AND CAST(pb.timestamp AS DATE) <= '{lookback_end.strftime('%Y-%m-%d')}'
-      AND pp.category != {target_cat}
+      AND pp.category != {product}
     GROUP BY pp.category
     ORDER BY buyer_count DESC;
     """
@@ -62,7 +62,7 @@ def select_feature_categories(con, config):
              for i in range(1, config.affinity_periods + 1)]
     frames = []
     for date in dates:
-        frame = get_category_affinity(con, date.strftime("%Y-%m-%d"), int(config.target_cat),
+        frame = get_category_affinity(con, date.strftime("%Y-%m-%d"), int(config.product),
                                       config.affinity_lookback_days, config.horizon_days)
         if not frame.empty:
             frames.append(frame.assign(cutoff_date=date))

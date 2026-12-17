@@ -7,7 +7,7 @@ from dataclasses import dataclass
 class ExperimentConfig:
     """Default temporal windows and tuning settings."""
 
-    target_cat: int = 258
+    product: int = 258
     cutoff_train: str = "2022-10-24"
     cutoff_valid: str = "2022-11-07"
     cutoff_test: str = "2022-11-21"

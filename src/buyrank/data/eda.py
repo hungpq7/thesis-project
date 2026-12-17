@@ -56,14 +56,14 @@ def get_dataset_summary(con):
 def get_price_distribution(con):
     return con.execute("SELECT price, COUNT(sku) AS sku_count FROM product_properties GROUP BY price ORDER BY price").df()
 
-def get_daily_purchase_counts(con, target_cat):
+def get_daily_purchase_counts(con, product):
     return con.execute("""
         SELECT CAST(pb.timestamp AS DATE) AS buy_date, COUNT(pb.sku) AS cat_target_buy_count
         FROM product_buy pb JOIN product_properties pp ON pb.sku=pp.sku
         WHERE pp.category=? GROUP BY buy_date ORDER BY buy_date
-    """, [int(target_cat)]).df()
+    """, [int(product)]).df()
 
-def get_weekly_buyers(con, target_cat):
+def get_weekly_buyers(con, product):
     return con.execute("""
         WITH purchases AS (
             SELECT pb.client_id, CAST(pb.timestamp AS DATE) AS d
@@ -73,24 +73,24 @@ def get_weekly_buyers(con, target_cat):
         new AS (SELECT EXTRACT(WEEK FROM d) AS week_of_year, COUNT(*) AS first_time_buyers FROM firsts GROUP BY 1)
         SELECT totals.*, COALESCE(new.first_time_buyers, 0) AS first_time_buyers
         FROM totals LEFT JOIN new USING (week_of_year) ORDER BY week_of_year
-    """, [int(target_cat)]).df()
+    """, [int(product)]).df()
 
-def _purchases(con, target_cat, cutoff):
+def _purchases(con, product, cutoff):
     return con.execute("""
         SELECT pb.client_id, pb.timestamp FROM product_buy pb JOIN product_properties pp ON pb.sku=pp.sku
         WHERE pp.category=? AND CAST(pb.timestamp AS DATE) < ? ORDER BY pb.client_id, pb.timestamp
-    """, [int(target_cat), pd.Timestamp(cutoff).date()]).df()
+    """, [int(product), pd.Timestamp(cutoff).date()]).df()
 
-def get_repeat_purchase_stats(con, target_cat, cutoff):
-    df = _purchases(con, target_cat, cutoff)
+def get_repeat_purchase_stats(con, product, cutoff):
+    df = _purchases(con, product, cutoff)
     counts = df.groupby("client_id").size()
     repeats = counts[counts > 1]
     return {"total_purchases": len(df), "unique_buyers": len(counts), "repeat_buyers": len(repeats),
             "repeat_purchases": int((repeats-1).sum()), "repeat_buyer_ratio": len(repeats)/len(counts) if len(counts) else 0,
             "avg_purchases_per_repeat_buyer": float(repeats.mean()) if len(repeats) else 0}
 
-def get_purchase_interval_distribution(con, target_cat, cutoff, rare_threshold=7):
-    df = _purchases(con, target_cat, cutoff)
+def get_purchase_interval_distribution(con, product, cutoff, rare_threshold=7):
+    df = _purchases(con, product, cutoff)
     days = df.groupby("client_id").timestamp.diff().dt.days.dropna().astype(int)
     counts = days.clip(upper=rare_threshold).value_counts().sort_index()
     return pd.DataFrame({"days_grouped": [str(x) if x < rare_threshold else f"{rare_threshold}+" for x in counts.index],
