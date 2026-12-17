@@ -37,10 +37,22 @@ class Experiment:
         return self.datasets
 
     def tune(self):
-        for algorithm, trials in (("LINEAR", self.config.n_trials_linear), ("LIGHTGBM", self.config.n_trials_lightgbm)):
+        budgets = (
+            ("LINEAR", self.config.n_trials_linear, self.config.n_startup_trials_linear),
+            ("LIGHTGBM", self.config.n_trials_lightgbm, self.config.n_startup_trials_lightgbm),
+        )
+        for algorithm, trials, startup_trials in budgets:
             for objective in ("CLASSIFICATION", "REGRESSION", "POISSON"):
                 key = (algorithm, objective)
-                self.best_params[key], self.studies[key] = tune_ranker(self.datasets["train"], self.datasets["valid"], objective, algorithm, trials, self.config.random_state)
+                self.best_params[key], self.studies[key] = tune_ranker(
+                    self.datasets["train"],
+                    self.datasets["valid"],
+                    objective,
+                    algorithm,
+                    n_trials=trials,
+                    random_state=self.config.random_state,
+                    n_startup_trials=startup_trials,
+                )
         self.model_dir.mkdir(parents=True, exist_ok=True)
         (self.model_dir / "best_params.json").write_text(json.dumps({"_".join(k): v for k,v in self.best_params.items()}, indent=2))
         return self.best_params

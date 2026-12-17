@@ -23,7 +23,7 @@ The Colab example uses `/content/drive/MyDrive/ThesisProject` with raw Parquet f
 
 Run with `use_processed=True` to reuse the three processed Parquet files. Original feature columns are recovered if the new feature category JSON is absent.
 
-The six algorithm/objective pairs use the source notebook's search space and validation Recall@20%. Validation evaluation refits on train; test evaluation refits on validation only, as in the notebook. Affinity uses six periods by default. The latest starts at `cutoff_train - horizon_days`, so its target window ends the day before `cutoff_train`. Rebuild processed Parquet with `exp.prepare_data()` if it was generated with the previous affinity policy. No dataset or models are bundled. Data and outputs reside under the supplied root. Only reload trusted joblib artifacts.
+The six algorithm/objective pairs use the source notebook's search space and validation Recall@20%. Each Linear configuration uses 10 trials, including 5 TPE startup trials. Each LightGBM configuration uses 30 trials, including 10 startup trials. Validation evaluation refits on train; test evaluation refits on validation only, as in the notebook. Affinity uses six periods by default. The latest starts at `cutoff_train - horizon_days`, so its target window ends the day before `cutoff_train`. Rebuild processed Parquet with `exp.prepare_data()` if it was generated with the previous affinity policy. No dataset or models are bundled. Data and outputs reside under the supplied root. Only reload trusted joblib artifacts.
 
 ## Development
 ```bash

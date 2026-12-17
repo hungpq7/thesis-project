@@ -17,5 +17,7 @@ class ExperimentConfig:
     affinity_periods: int = 6
     n_feature_categories: int = 100
     n_trials_linear: int = 10
-    n_trials_lightgbm: int = 50
+    n_trials_lightgbm: int = 30
     random_state: int = 42
+    n_startup_trials_linear: int = 5
+    n_startup_trials_lightgbm: int = 10

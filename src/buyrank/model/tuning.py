@@ -23,13 +23,16 @@ def suggest_params(trial, algorithm):
     return params
 
 
-def tune_ranker(df_train, df_valid, objective, algorithm, n_trials, random_state=42):
+def tune_ranker(df_train, df_valid, objective, algorithm, n_trials, random_state=42, *, n_startup_trials=None):
+    if n_startup_trials is None:
+        n_startup_trials = 5 if algorithm == "LINEAR" else 10
     features = [col for col in df_train if col.startswith("ft_")]
     def objective_fn(trial):
         params = suggest_params(trial, algorithm)
         ranker = PurchaseRanker(objective=objective, algorithm=algorithm, ft_cols=features)
         ranker.fit(df_train, params)
         return float(recall_at_k(df_valid["lb_clf"], ranker.predict(df_valid), top_k=0.2))
-    study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=random_state))
+    sampler = optuna.samplers.TPESampler(seed=random_state, n_startup_trials=n_startup_trials)
+    study = optuna.create_study(direction="maximize", sampler=sampler)
     study.optimize(objective_fn, n_trials=n_trials)
     return suggest_params(optuna.trial.FixedTrial(study.best_params), algorithm), study
