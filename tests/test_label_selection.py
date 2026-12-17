@@ -22,10 +22,15 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
             return x["ft_a"].to_numpy()
 
     monkeypatch.setattr(PurchaseRanker, "_build_linear", lambda self, params: Estimator())
-    def unexpected_save(*args):
-        pytest.fail("run/evaluate must not save a fitted model")
+    saved_models = {}
 
-    monkeypatch.setattr(PurchaseRanker, "save", unexpected_save)
+    def save(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        saved_models[path] = self
+
+    monkeypatch.setattr(PurchaseRanker, "save", save)
+    monkeypatch.setattr(PurchaseRanker, "load", staticmethod(saved_models.__getitem__))
     original_recall = tuning_module.recall_at_k
     original_compare = experiment_module.compare_recall
 
@@ -52,6 +57,7 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         best_params = exp.run(**selection)
         assert list(best_params) == [(258, label, "mse", "linear")]
         assert fitted_labels == [expected]
+        assert not list(tmp_path.glob(f"model/258/LINEAR/REGRESSION/{label}/**/*.joblib"))
         assert score_labels == [[0, 1, 1]]
         evaluator = Experiment(exp.config, tmp_path)
         validation = df.assign(lb_count=[0, 9, 11])
@@ -63,6 +69,16 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         expected_test_fit = [0, 1, 1] if label == "binary" else [0, 9, 11]
         assert fitted_labels == [expected, expected, expected_test_fit]
         assert score_labels == [[0, 1, 1]] * 3
+        fresh = Experiment(exp.config, tmp_path)
+        monkeypatch.setattr(fresh, "load_data", lambda: fresh.datasets.update(
+            train=df, valid=validation, test=df
+        ))
+        fresh.evaluate("valid", **selection)
+        fresh.evaluate("test", **selection)
+        assert fitted_labels == [expected, expected, expected_test_fit]
+        fresh.evaluate("test", refit=True, **selection)
+        assert fitted_labels[-2:] == [expected_test_fit] * 2
+        assert len(fitted_labels) == 4
         assert (tmp_path / f"model/258/runs/linear-mse-{label}/test_recall.csv").is_file()
 
     with pytest.raises(ValueError, match="Logistic"):

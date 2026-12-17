@@ -50,7 +50,7 @@ display(exp.evaluate("valid", **selection))
 display(exp.evaluate("test", **selection))
 ```
 
-Reuse the same selection after setup in a new session to load the same bundle. Validation fits on train and scores validation. Test fits on validation and scores test. Recall always uses `lb_binary`. An explicit `label` chooses the fitting target. Logistic requires binary labels. MSE and Poisson accept either binary or count labels. If omitted, Logistic uses binary and MSE and Poisson use count.
+Reuse the same selection after setup in a new session to load the same bundle. On first evaluation, validation fits on train and test fits on validation. Each fitted ranker is saved under `model/<product>/<ALGORITHM>/<OBJECTIVE>/<label>/<split>/ranker.joblib`. Later evaluations load the saved ranker if parameters, feature columns, and the training Parquet modification time match. Use `exp.evaluate("test", **selection, refit=True)` to force a new fit and overwrite that split’s saved ranker. Only load Joblib artifacts you trust. Recall always uses `lb_binary`. An explicit `label` chooses the fitting target. Logistic requires binary labels. MSE and Poisson accept either binary or count labels. If omitted, Logistic uses binary and MSE and Poisson use count.
 
 Filtered runs save Recall reports under `model/<product>/runs/<algorithm>-<objective>[-<label>]/` relative to `project_root`. An unfiltered run uses `model/<product>/`.
 
