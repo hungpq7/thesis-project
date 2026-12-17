@@ -39,7 +39,7 @@ def build_features(con, cutoff, target_cat, feature_cats, lookback_days=30):
 def build_dataset(con, cutoff, target_cat, feature_cats, lookback_days=30, horizon_days=14):
     df = build_features(con, cutoff, target_cat, feature_cats, lookback_days)
     df = df.merge(build_labels(con, cutoff, target_cat, horizon_days), on="client_id", how="left")
-    df[["lb_reg", "lb_clf"]] = df[["lb_reg", "lb_clf"]].fillna(0).astype(int)
+    df[["lb_count", "lb_binary"]] = df[["lb_count", "lb_binary"]].fillna(0).astype(int)
     return df.set_index("client_id")
 
 def build_splits(con, config, feature_cats):

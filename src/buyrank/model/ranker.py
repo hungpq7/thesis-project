@@ -13,7 +13,7 @@ class PurchaseRanker:
     OBJECTIVES = {"CLASSIFICATION", "REGRESSION", "POISSON"}
     ALGORITHMS = {"LIGHTGBM", "LINEAR"}
 
-    def __init__(self, objective, algorithm, ft_cols, lb_count_col='lb_reg', lb_binary_col='lb_clf'):
+    def __init__(self, objective, algorithm, ft_cols, lb_count_col='lb_count', lb_binary_col='lb_binary'):
         if objective not in self.OBJECTIVES:
             raise ValueError(f"objective must be one of {sorted(self.OBJECTIVES)}")
         if algorithm not in self.ALGORITHMS:
@@ -71,7 +71,7 @@ class PurchaseRanker:
             ("estimator", estimator),
         ])
 
-    def fit(self, df_train, params=None):
+    def fit(self, df_train, params=None, *, label=None):
         model_params = dict(params or {})
         pos_weight = float(model_params.pop("pos_weight", 1.0))
 
@@ -81,7 +81,16 @@ class PurchaseRanker:
             raise ValueError("Set objective through PurchaseRanker.__init__")
 
         X = df_train[self.ft_cols]
-        label_col = self.lb_binary_col if self.objective == "CLASSIFICATION" else self.lb_count_col
+        if label is None:
+            label = "binary" if self.objective == "CLASSIFICATION" else "count"
+        if label not in ("binary", "count"):
+            raise ValueError("label must be 'binary' or 'count'")
+        if self.objective == "CLASSIFICATION" and label == "count":
+            raise ValueError("Logistic loss requires label='binary'")
+        label_col = self.lb_binary_col if label == "binary" else self.lb_count_col
+        if label_col not in df_train:
+            legacy = {"lb_binary": "lb_clf", "lb_count": "lb_reg"}
+            label_col = legacy.get(label_col, label_col)
         y = df_train[label_col].to_numpy(dtype=float)
 
         if not np.isfinite(y).all():
@@ -89,6 +98,8 @@ class PurchaseRanker:
         if self.objective == "CLASSIFICATION":
             if not np.isin(y, [0, 1]).all() or np.unique(y).size != 2:
                 raise ValueError("Classification requires both binary classes 0 and 1")
+        elif label == "binary" and not np.isin(y, [0, 1]).all():
+            raise ValueError("Binary labels must be 0 or 1")
         elif (y < 0).any() or (y != np.floor(y)).any():
             raise ValueError("Count labels must be nonnegative integers")
         elif self.objective == "POISSON" and not (y > 0).any():

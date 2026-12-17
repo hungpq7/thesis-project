@@ -97,10 +97,10 @@ def get_purchase_interval_distribution(con, target_cat, cutoff, rare_threshold=7
                          "repeat_purchases": counts.values, "percentage": counts.values / max(len(days), 1) * 100})
 
 def get_label_distribution(df, rare_threshold=5):
-    counts = df.loc[df.lb_reg > 0, "lb_reg"].clip(upper=rare_threshold).value_counts().sort_index()
+    counts = df.loc[df.lb_count > 0, "lb_count"].clip(upper=rare_threshold).value_counts().sort_index()
     return pd.DataFrame({"buy_count": [str(x) if x < rare_threshold else f"{rare_threshold}+" for x in counts.index],
                          "num_customers": counts.values, "percentage": counts.values / max(counts.sum(), 1) * 100})
 
 def get_split_summary(datasets):
-    return pd.DataFrame([{"set": name, "total": len(df), "positive": int(df.lb_clf.sum()),
-                          "percent": df.lb_clf.mean() if len(df) else 0} for name, df in datasets.items()]).set_index("set")
+    return pd.DataFrame([{"set": name, "total": len(df), "positive": int(df.lb_binary.sum()),
+                          "percent": df.lb_binary.mean() if len(df) else 0} for name, df in datasets.items()]).set_index("set")

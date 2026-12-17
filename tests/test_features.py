@@ -8,6 +8,6 @@ def test_temporal_boundaries():
     for table in ('add_to_cart', 'remove_from_cart'):
         con.execute(f"CREATE TABLE {table} AS SELECT * FROM product_buy WHERE FALSE")
     df = build_dataset(con, "2022-10-24", 258, [999])
-    assert df.loc[7, "lb_reg"] == 1
+    assert df.loc[7, "lb_count"] == 1
     assert df.loc[7, "ft_cat_999_buy_count"] == 1
     con.close()

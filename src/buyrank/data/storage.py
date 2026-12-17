@@ -13,6 +13,9 @@ def save_dataset(directory, datasets, feature_cats):
 def load_dataset(directory):
     directory = Path(directory)
     datasets = {name: pd.read_parquet(directory / f"df_{name}.parquet") for name in ("train", "valid", "test")}
+    for df in datasets.values():
+        legacy = {"lb_clf": "lb_binary", "lb_reg": "lb_count"}
+        df.rename(columns={old: new for old, new in legacy.items() if new not in df}, inplace=True)
     path = directory / "feature_cats.json"
     if path.exists():
         categories = json.loads(path.read_text())

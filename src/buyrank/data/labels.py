@@ -5,7 +5,7 @@ def build_labels(con, cutoff, target_cat, horizon_days=14):
     start = pd.Timestamp(cutoff).date()
     end = start + pd.Timedelta(days=horizon_days)
     return con.execute("""
-        SELECT pb.client_id, COUNT(pb.sku) AS lb_reg, 1 AS lb_clf
+        SELECT pb.client_id, COUNT(pb.sku) AS lb_count, 1 AS lb_binary
         FROM product_buy pb JOIN product_properties pp ON pb.sku = pp.sku
         WHERE pp.category = ? AND CAST(pb.timestamp AS DATE) >= ?
           AND CAST(pb.timestamp AS DATE) < ?
