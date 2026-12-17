@@ -12,7 +12,14 @@ def save_dataset(directory, datasets, feature_cats):
 
 def load_dataset(directory):
     directory = Path(directory)
-    datasets = {name: pd.read_parquet(directory / f"df_{name}.parquet") for name in ("train", "valid", "test")}
+    split_paths = {name: directory / f"df_{name}.parquet" for name in ("train", "valid", "test")}
+    missing = [str(path) for path in split_paths.values() if not path.is_file()]
+    if missing:
+        raise FileNotFoundError(
+            "Missing preprocessed Parquet files. Run exp.prepare_data() first.\n"
+            + "\n".join(missing)
+        )
+    datasets = {name: pd.read_parquet(path) for name, path in split_paths.items()}
     for df in datasets.values():
         legacy = {"lb_clf": "lb_binary", "lb_reg": "lb_count"}
         df.rename(columns={old: new for old, new in legacy.items() if new not in df}, inplace=True)

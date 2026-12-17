@@ -34,10 +34,10 @@ This writes `df_train.parquet`, `df_valid.parquet`, `df_test.parquet`, and `feat
 
 ### Run one configuration
 
-After setup, run this cell in any Colab session with the prepared files on Drive.
+After setup, run this cell in any Colab session with the prepared files on Drive. If a split is missing, `run()` raises `FileNotFoundError` with its path. Run `exp.prepare_data()` to create the splits.
 
 ```python
-results = exp.run(use_processed=True, algorithm="lightgbm", loss="poisson", label="count")
+results = exp.run(algorithm="lightgbm", loss="poisson", label="count")
 display(results["valid"])
 display(results["test"])
 ```

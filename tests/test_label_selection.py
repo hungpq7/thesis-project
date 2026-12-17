@@ -45,7 +45,7 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
     for label, expected in (("binary", [0, 1, 1]), ("count", [0, 3, 7])):
         fitted_labels.clear()
         score_labels.clear()
-        exp.run(use_processed=True, algorithm="linear", loss="mse", label=label)
+        exp.run(algorithm="linear", loss="mse", label=label)
         assert fitted_labels == [expected] * 4
         assert score_labels == [[0, 1, 1]] * 3
         assert (tmp_path / f"model/258/runs/linear-mse-{label}/test_recall.csv").is_file()
@@ -59,3 +59,12 @@ def test_load_legacy_label_columns(tmp_path):
         pd.DataFrame({"lb_clf": [0, 1], "lb_reg": [0, 2]}).to_parquet(tmp_path / f"df_{split}.parquet")
     datasets, _ = load_dataset(tmp_path)
     assert datasets["train"].columns.tolist() == ["lb_binary", "lb_count"]
+
+
+def test_run_reports_missing_parquet(tmp_path):
+    exp = Experiment(ExperimentConfig(), tmp_path)
+    with pytest.raises(FileNotFoundError) as exc:
+        exp.run(algorithm="linear", loss="mse")
+    assert "exp.prepare_data()" in str(exc.value)
+    for split in ("train", "valid", "test"):
+        assert str(exp.processed_dir / f"df_{split}.parquet") in str(exc.value)

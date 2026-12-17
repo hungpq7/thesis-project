@@ -126,13 +126,13 @@ class Experiment:
         results.to_csv(self.report_dir / f"{split}_recall.csv")
         return results
 
-    def run(self, *, use_processed=False, algorithm=None, loss=None, label=None):
+    def run(self, *, algorithm=None, loss=None, label=None):
         """Run an experiment, optionally filtering by algorithm, loss, or both.
 
-        Example: run(use_processed=True, algorithm="linear", loss="poisson").
+        Example: run(algorithm="linear", loss="poisson").
         """
         self._tuning_selection(algorithm, loss, label)
-        self.load_data() if use_processed else self.prepare_data()
+        self.load_data()
         self.tune(algorithm=algorithm, loss=loss, label=label)
         self.train()
         return {"valid": self.evaluate("valid"), "test": self.evaluate("test")}
