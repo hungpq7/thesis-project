@@ -23,7 +23,7 @@ class Experiment:
         self.model_dir = self.root_dir / "model" / str(config.product)
         self.params_path = self.model_dir.parent / "best_params.csv"
         self.report_dir = self.model_dir
-        self.selection = (None, None, None)
+        self.candidate = (None, None, None)
         self.datasets = {}
         self.best_params = {}
         self.studies = {}
@@ -43,7 +43,7 @@ class Experiment:
         self.datasets, self.feature_cats = load_dataset(self.processed_dir)
         return self.datasets
 
-    def _tuning_selection(self, algorithm, objective, label):
+    def _tuning_candidates(self, algorithm, objective, label):
         budgets = {
             "linear": (self.config.n_trials_linear, self.config.n_startup_trials_linear),
             "lightgbm": (self.config.n_trials_lightgbm, self.config.n_startup_trials_lightgbm),
@@ -79,7 +79,7 @@ class Experiment:
 
     def tune(self, *, algorithm=None, objective=None, label=None):
         """Tune selected configurations, using all options for each omitted filter."""
-        configurations, report_dir, budgets = self._tuning_selection(algorithm, objective, label)
+        configurations, report_dir, budgets = self._tuning_candidates(algorithm, objective, label)
         best_params = {}
         studies = {}
         for key in configurations:
@@ -97,7 +97,7 @@ class Experiment:
             )
         save_params(self.params_path, best_params, {key: study.user_attrs["seconds"] for key, study in studies.items()})
         self.report_dir = report_dir
-        self.selection = (algorithm, objective, label)
+        self.candidate = (algorithm, objective, label)
         self.best_params = best_params
         self.studies = studies
         self.models = {}
@@ -119,8 +119,8 @@ class Experiment:
             raise ValueError("split must be valid or test")
 
         if algorithm is None and objective is None and label is None:
-            algorithm, objective, label = self.selection
-        configurations, report_dir, _ = self._tuning_selection(algorithm, objective, label)
+            algorithm, objective, label = self.candidate
+        configurations, report_dir, _ = self._tuning_candidates(algorithm, objective, label)
         saved_params = load_params(self.params_path)
         missing = [key for key in configurations if key not in saved_params]
         legacy_path = report_dir / "best_params.json"
@@ -174,11 +174,11 @@ class Experiment:
             _, _, selected, name = key
             model_path = self._evaluation_model_path(key, split)
             if not model_path.is_file():
-                raise FileNotFoundError(f"Missing ranker at {model_path}. Run exp.refit({split!r}) with the same selection.")
+                raise FileNotFoundError(f"Missing ranker at {model_path}. Run exp.refit({split!r}) with the same candidate.")
             ranker = PurchaseRanker.load(model_path)
             if (ranker.params_ != saved_params[key] or ranker.ft_cols != features
                     or getattr(ranker, "fit_data_version_", None) != fit_version):
-                raise ValueError(f"Saved ranker is stale at {model_path}. Run exp.refit({split!r}) with the same selection.")
+                raise ValueError(f"Saved ranker is stale at {model_path}. Run exp.refit({split!r}) with the same candidate.")
             scores[f"{name}_{selected}"] = ranker.predict(frame)
         report_dir.mkdir(parents=True, exist_ok=True)
         results = compare_recall([0.05, 0.1, 0.2], scores, true_col="lb_binary", pred_cols=list(scores.columns[1:]))
@@ -190,6 +190,6 @@ class Experiment:
 
         Example: run(algorithm="linear", objective="poisson").
         """
-        self._tuning_selection(algorithm, objective, label)
+        self._tuning_candidates(algorithm, objective, label)
         self.load_data()
         return self.tune(algorithm=algorithm, objective=objective, label=label)

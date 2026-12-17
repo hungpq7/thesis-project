@@ -53,8 +53,8 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
     for label, expected in (("binary", [0, 1, 1]), ("count", [0, 3, 7])):
         fitted_labels.clear()
         score_labels.clear()
-        selection = dict(algorithm="linear", objective="mse", label=label)
-        best_params = exp.run(**selection)
+        candidate = dict(algorithm="linear", objective="mse", label=label)
+        best_params = exp.run(**candidate)
         assert list(best_params) == [(258, label, "mse", "linear")]
         assert fitted_labels == [expected]
         assert not list(tmp_path.glob(f"model/258/LINEAR/REGRESSION/{label}/**/*.joblib"))
@@ -65,11 +65,11 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
             train=df, valid=validation, test=df
         ))
         with pytest.raises(FileNotFoundError, match="refit"):
-            evaluator.evaluate("valid", **selection)
-        evaluator.refit("valid", **selection)
-        evaluator.refit("test", **selection)
-        evaluator.evaluate("valid", **selection)
-        evaluator.evaluate("test", **selection)
+            evaluator.evaluate("valid", **candidate)
+        evaluator.refit("valid", **candidate)
+        evaluator.refit("test", **candidate)
+        evaluator.evaluate("valid", **candidate)
+        evaluator.evaluate("test", **candidate)
         expected_test_fit = [0, 1, 1] if label == "binary" else [0, 9, 11]
         assert fitted_labels == [expected, expected, expected_test_fit]
         assert score_labels == [[0, 1, 1]] * 3
@@ -77,10 +77,10 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         monkeypatch.setattr(fresh, "load_data", lambda: fresh.datasets.update(
             train=df, valid=validation, test=df
         ))
-        fresh.evaluate("valid", **selection)
-        fresh.evaluate("test", **selection)
+        fresh.evaluate("valid", **candidate)
+        fresh.evaluate("test", **candidate)
         assert fitted_labels == [expected, expected, expected_test_fit]
-        fresh.refit("test", **selection)
+        fresh.refit("test", **candidate)
         assert fitted_labels[-2:] == [expected_test_fit] * 2
         assert len(fitted_labels) == 4
         assert (tmp_path / f"model/258/runs/linear-mse-{label}/test_recall.csv").is_file()

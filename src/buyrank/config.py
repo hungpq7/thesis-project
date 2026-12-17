@@ -11,7 +11,7 @@ class ExperimentConfig:
     cutoff_train: str = "2022-10-24"
     cutoff_valid: str = "2022-11-07"
     cutoff_test: str = "2022-11-21"
-    lookback_days: int = 30
+    lookback_days: int = 28
     horizon_days: int = 14
     affinity_lookback_days: int = 28
     affinity_periods: int = 6

@@ -32,13 +32,13 @@ For this project, enter `ThesisProject` at the prompt. Place the raw Parquet fil
 exp.prepare_data()
 ```
 
-This writes `df_train.parquet`, `df_valid.parquet`, `df_test.parquet`, and `feature_cats.json` to `preprocessed/<product>/` under `project_root`. Rebuild files produced under the previous affinity policy.
+This writes `df_train.parquet`, `df_valid.parquet`, `df_test.parquet`, and `feature_cats.json` to `preprocessed/<product>/` under `project_root`. The default observation window covers the 28 days before each cutoff, including the first day and excluding the cutoff itself. `ft_cat_<product>_buy_count` counts purchases in the target category during this window. Rebuild Parquet from earlier versions and rerun tuning and refit for the updated feature set.
 
 ### Tune and save parameters
 
 ```python
-selection = dict(algorithm="lightgbm", objective="poisson", label="count")
-best_params = exp.run(**selection)
+candidate = dict(algorithm="lightgbm", objective="poisson", label="count")
+best_params = exp.run(**candidate)
 ```
 
 `run()` loads the prepared splits and tunes the selected configurations. It returns the parameter set and updates one shared `model/best_params.csv` file with the columns `product,label,objective,algorithm,param_name,param_value,seconds`. Each tuning run replaces the parameter set for its selected combinations. Other combinations stay in the file. `param_value` uses JSON encoding to preserve its type. `seconds` records the wall-clock duration of the full Optuna search and repeats on each row for the same configuration. Rows from older CSVs can have a blank duration. This includes tuning fits. Call `refit()` to save fitted rankers, then `evaluate()` to score the splits. If prepared data is missing, run `exp.prepare_data()` first.
@@ -46,14 +46,14 @@ best_params = exp.run(**selection)
 ### Refit, then evaluate from saved models
 
 ```python
-exp.refit("valid", **selection)
-exp.refit("test", **selection)
+exp.refit("valid", **candidate)
+exp.refit("test", **candidate)
 
-display(exp.evaluate("valid", **selection))
-display(exp.evaluate("test", **selection))
+display(exp.evaluate("valid", **candidate))
+display(exp.evaluate("test", **candidate))
 ```
 
-Reuse the same selection after setup in a new session to load the same bundle. `refit('valid')` fits on train and `refit('test')` fits on validation. Rankers are saved under `model/<product>/<ALGORITHM>/<OBJECTIVE>/<label>/<split>/ranker.joblib`. In later sessions, call `evaluate()` directly with the same selection. If a ranker is missing or stale, run `refit()` for that split again. Only load Joblib artifacts you trust. Recall always uses `lb_binary`. An explicit `label` chooses the fitting target. Logistic requires binary labels. MSE and Poisson accept either binary or count labels. If omitted, Logistic uses binary and MSE and Poisson use count.
+Reuse the same candidate after setup in a new session to load the same bundle. `refit('valid')` fits on train and `refit('test')` fits on validation. Rankers are saved under `model/<product>/<ALGORITHM>/<OBJECTIVE>/<label>/<split>/ranker.joblib`. In later sessions, call `evaluate()` directly with the same candidate. If a ranker is missing or stale, run `refit()` for that split again. Only load Joblib artifacts you trust. Recall always uses `lb_binary`. An explicit `label` chooses the fitting target. Logistic requires binary labels. MSE and Poisson accept either binary or count labels. If omitted, Logistic uses binary and MSE and Poisson use count.
 
 Filtered runs save Recall reports under `model/<product>/runs/<algorithm>-<objective>[-<label>]/` relative to `project_root`. An unfiltered run uses `model/<product>/`.
 
