@@ -1,5 +1,9 @@
 import pandas as pd
 import pytest
+import numpy as np
+from sklearn.base import BaseEstimator
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 
 from buyrank import ExperimentConfig
 from buyrank.data.storage import load_dataset, save_dataset
@@ -14,14 +18,18 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
     fitted_labels = []
     score_labels = []
 
-    class Estimator:
+    class Estimator(BaseEstimator):
         def fit(self, x, y, **kwargs):
             fitted_labels.append(y.tolist())
+            self.fitted_ = True
+            return self
 
         def predict(self, x):
             return x[:, 0].toarray().ravel()
 
-    monkeypatch.setattr(PurchaseRanker, "_build_linear", lambda self, params: Estimator())
+    monkeypatch.setattr(PurchaseRanker, "_build_linear", lambda self, params: Pipeline([
+        ("scaler", StandardScaler(with_mean=False)), ("estimator", Estimator())
+    ]))
     saved_models = {}
 
     def save(self, path):
@@ -135,15 +143,32 @@ def test_run_reuses_npz_matrices_across_algorithms_and_trials(tmp_path, monkeypa
     monkeypatch.setattr(ranker_module, "_to_csr", no_conversion)
     monkeypatch.setattr(tuning_module, "_to_csr", no_conversion)
     train_matrices, valid_matrices = [], []
+    train_values, valid_values = [], []
+    calls = []
+    original_scale = experiment_module.scale_linear_inputs
 
-    class Estimator:
+    def record_scaling(X_train, X_valid=None, *, copy=True):
+        assert copy is False
+        result = original_scale(X_train, X_valid, copy=copy)
+        assert result[1] is X_train
+        assert result[2] is X_valid
+        calls.append(result[0])
+        return result
+
+    monkeypatch.setattr(experiment_module, "scale_linear_inputs", record_scaling)
+
+    class Estimator(BaseEstimator):
         def fit(self, X, y, **kwargs):
             assert isspmatrix_csr(X)
             train_matrices.append(X)
+            train_values.append(X.toarray())
+            self.fitted_ = True
+            return self
 
         def predict(self, X):
             assert isspmatrix_csr(X)
             valid_matrices.append(X)
+            valid_values.append(X.toarray())
             return X[:, 0].toarray().ravel()
 
         def predict_proba(self, X):
@@ -151,15 +176,25 @@ def test_run_reuses_npz_matrices_across_algorithms_and_trials(tmp_path, monkeypa
             p = self.predict(X) / 2
             return np.column_stack([1 - p, p])
 
-    monkeypatch.setattr(PurchaseRanker, "_build_linear", lambda self, params: Estimator())
+    monkeypatch.setattr(PurchaseRanker, "_build_linear", lambda self, params: Pipeline([
+        ("scaler", StandardScaler(with_mean=False)), ("estimator", Estimator())
+    ]))
     monkeypatch.setattr(PurchaseRanker, "_build_lightgbm", lambda self, params: Estimator())
     best_params = exp.run()
     assert len(best_params) == 6
     assert len(train_matrices) == len(valid_matrices) == 12
     assert all(X is train_matrices[0] for X in train_matrices)
     assert all(X is valid_matrices[0] for X in valid_matrices)
+    assert len(calls) == 1
+    raw = df[["ft_b", "ft_a"]].to_numpy()
+    scaled = raw / raw.std(axis=0)
+    for observed in train_values[:6] + valid_values[:6]:
+        np.testing.assert_allclose(observed, raw)
+    for observed in train_values[6:] + valid_values[6:]:
+        np.testing.assert_allclose(observed, scaled)
     assert not exp.dataset
     monkeypatch.setattr(PurchaseRanker, "save", lambda self, path: path)
     exp.train()
     assert len(exp.models) == 6
+    assert len(calls) == 2
     assert not exp.dataset

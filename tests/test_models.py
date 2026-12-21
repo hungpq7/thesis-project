@@ -5,7 +5,7 @@ from scipy.sparse import isspmatrix_csr
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import Ridge
-from buyrank.model.ranker import PurchaseRanker, _to_csr
+from buyrank.model.ranker import PurchaseRanker, _to_csr, scale_linear_inputs
 
 @pytest.mark.parametrize("algorithm", ["LINEAR", "LIGHTGBM"])
 @pytest.mark.parametrize("objective", ["CLASSIFICATION", "REGRESSION", "POISSON"])
@@ -68,3 +68,37 @@ def test_legacy_dense_ranker_prediction(tmp_path):
     expected = ranker.model_.predict(frame[["ft_a"]])
     reloaded = PurchaseRanker.load(ranker.save(tmp_path / "legacy.joblib"))
     np.testing.assert_allclose(reloaded.predict(frame), expected)
+
+
+@pytest.mark.parametrize("objective", ["CLASSIFICATION", "REGRESSION", "POISSON"])
+def test_prescaled_linear_matches_pipeline_and_saved_predictions(tmp_path, objective):
+    data = pd.DataFrame({"ft_a": [0, 1, 2, 3, 4, 5] * 8,
+                         "ft_b": [1, 0, 2, 0, 3, 5] * 8,
+                         "lb_binary": [0, 0, 1, 0, 1, 1] * 8,
+                         "lb_count": [0, 0, 1, 0, 2, 3] * 8})
+    features = ["ft_a", "ft_b"]
+    validation = data.assign(ft_a=data.ft_a * 3, ft_b=data.ft_b * 2)
+    X_train = _to_csr(data, features)
+    X_valid = _to_csr(validation, features)
+    baseline = PurchaseRanker(objective, "LINEAR", features).fit_csr(
+        X_train, data, {"lambda_l2": 0.5, "pos_weight": 3}
+    )
+    expected = baseline.predict_csr(X_valid)
+    scaler, X_train_scaled, X_valid_scaled = scale_linear_inputs(
+        X_train, X_valid, copy=False
+    )
+    assert X_train_scaled is X_train and X_valid_scaled is X_valid
+    np.testing.assert_allclose(scaler.mean_, data[features].mean())
+    np.testing.assert_allclose(scaler.scale_, data[features].std(ddof=0))
+    before = X_train_scaled.copy()
+    ranker = PurchaseRanker(objective, "LINEAR", features).fit_csr(
+        X_train_scaled, data, {"lambda_l2": 0.5, "pos_weight": 3}, fitted_scaler=scaler
+    )
+    np.testing.assert_allclose(ranker.predict_scaled_csr(X_valid_scaled), expected)
+    np.testing.assert_array_equal(X_train_scaled.data, before.data)
+    reloaded = PurchaseRanker.load(ranker.save(tmp_path / "prescaled.joblib"))
+    raw_valid = _to_csr(validation, features)
+    raw_before = raw_valid.copy()
+    np.testing.assert_allclose(reloaded.predict_csr(raw_valid), expected)
+    np.testing.assert_array_equal(raw_valid.data, raw_before.data)
+    np.testing.assert_allclose(reloaded.predict(validation), expected)

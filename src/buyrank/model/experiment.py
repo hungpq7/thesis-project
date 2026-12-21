@@ -6,7 +6,7 @@ from ..data.loading import connect
 from ..data.storage import save_dataset, load_dataset, load_model_inputs, tabular_path
 from ..data.affinity import select_feature_categories
 from ..data.features import build_splits
-from .ranker import PurchaseRanker
+from .ranker import PurchaseRanker, scale_linear_inputs
 from .tuning import tune_ranker_csr
 from .metrics import evaluate_predictions
 from .params import load_params, save_params
@@ -104,8 +104,12 @@ class Experiment:
         X_valid, y_valid = inputs["valid"]
         best_params = {}
         studies = {}
-        for key in configurations:
+        scaler = None
+        # LightGBM consumes raw CSR before Linear scales the owned matrices in-place.
+        for key in sorted(configurations, key=lambda key: key[3] == "linear"):
             _, fit_label, selected, name = key
+            if name == "linear" and scaler is None:
+                scaler, X_train, X_valid = scale_linear_inputs(X_train, X_valid, copy=False)
             trials, startup_trials = budgets[name]
             best_params[key], studies[key] = tune_ranker_csr(
                 X_train, y_train,
@@ -117,6 +121,7 @@ class Experiment:
                 random_state=self.config.random_state,
                 n_startup_trials=startup_trials,
                 label=fit_label,
+                fitted_scaler=scaler,
             )
         save_params(self.params_path, best_params, {key: study.user_attrs["seconds"] for key, study in studies.items()})
         self.report_dir = report_dir
@@ -133,10 +138,14 @@ class Experiment:
         self._data_versions = {}
         inputs, features = load_model_inputs(self.processed_dir, splits=("train",))
         X_train, y_train = inputs["train"]
-        for key, params in self.best_params.items():
+        scaler = None
+        for key in sorted(self.best_params, key=lambda key: key[3] == "linear"):
+            params = self.best_params[key]
             _, label, objective, algorithm = key
+            if algorithm == "linear" and scaler is None:
+                scaler, X_train, _ = scale_linear_inputs(X_train, copy=False)
             ranker = PurchaseRanker(OBJECTIVES[objective], algorithm.upper(), features)
-            ranker.fit_csr(X_train, y_train, params, label=label)
+            ranker.fit_csr(X_train, y_train, params, label=label, fitted_scaler=scaler)
             model_dir = self.model_dir / algorithm.upper() / OBJECTIVES[objective] / label
             ranker.save(model_dir / "ranker.joblib")
             self.models[key] = ranker

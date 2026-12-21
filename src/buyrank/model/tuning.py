@@ -3,7 +3,7 @@ from time import perf_counter
 
 import optuna
 from ..data.storage import _to_csr
-from .ranker import PurchaseRanker
+from .ranker import PurchaseRanker, scale_linear_inputs
 from .metrics import recall_at_k
 def suggest_params(trial, algorithm):
     if algorithm == "LIGHTGBM":
@@ -40,15 +40,20 @@ def tune_ranker(df_train, df_valid, objective, algorithm, n_trials, random_state
 
 def tune_ranker_csr(X_train, y_train, X_valid, y_valid_binary, features,
                     objective, algorithm, n_trials, random_state=42, *,
-                    n_startup_trials=None, label=None):
+                    n_startup_trials=None, label=None, fitted_scaler=None):
+    # Standalone callers can pass raw matrices; preserve their inputs.
+    if algorithm == "LINEAR" and fitted_scaler is None:
+        fitted_scaler, X_train, X_valid = scale_linear_inputs(X_train, X_valid)
     if n_startup_trials is None:
         n_startup_trials = 5 if algorithm == "LINEAR" else 10
 
     def objective_fn(trial):
         params = suggest_params(trial, algorithm)
         ranker = PurchaseRanker(objective=objective, algorithm=algorithm, ft_cols=features)
-        ranker.fit_csr(X_train, y_train, params, label=label)
-        return float(recall_at_k(y_valid_binary, ranker.predict_csr(X_valid), top_k=0.2))
+        ranker.fit_csr(X_train, y_train, params, label=label, fitted_scaler=fitted_scaler)
+        predictions = (ranker.predict_scaled_csr(X_valid) if fitted_scaler is not None
+                       else ranker.predict_csr(X_valid))
+        return float(recall_at_k(y_valid_binary, predictions, top_k=0.2))
     def log_progress(study, trial):
         number = trial.number + 1
         if number % 5 == 0:

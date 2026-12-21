@@ -15,6 +15,16 @@ def _copy_linear_features(features):
     return features.to_numpy(dtype=np.float64, copy=True)
 
 
+def scale_linear_inputs(X_train, X_valid=None, *, copy=True):
+    """Fit on train only; copy=False requires caller-owned matrices."""
+    scaler = StandardScaler(with_mean=False)
+    scaler.fit(X_train)
+    X_train = scaler.transform(X_train, copy=copy)
+    if X_valid is not None:
+        X_valid = scaler.transform(X_valid, copy=copy)
+    return scaler, X_train, X_valid
+
+
 class PurchaseRanker:
     OBJECTIVES = {"CLASSIFICATION", "REGRESSION", "POISSON"}
     ALGORITHMS = {"LIGHTGBM", "LINEAR"}
@@ -83,8 +93,11 @@ class PurchaseRanker:
         if not isspmatrix_csr(X) or X.shape[1] != len(self.ft_cols):
             raise ValueError("Expected CSR matrix matching ft_cols")
 
-    def fit_csr(self, X, labels, params=None, *, label=None):
+    def fit_csr(self, X, labels, params=None, *, label=None, fitted_scaler=None):
+        """Fit raw CSR, or pre-scaled CSR with its already fitted Linear scaler."""
         self._validate_csr(X)
+        if fitted_scaler is not None and self.algorithm != "LINEAR":
+            raise ValueError("A fitted scaler is only supported for Linear")
         model_params = dict(params or {})
         pos_weight = float(model_params.pop("pos_weight", 1.0))
 
@@ -126,7 +139,12 @@ class PurchaseRanker:
             model.fit(X, y, sample_weight=sample_weight)
         else:
             model = self._build_linear(model_params)
-            model.fit(X, y, estimator__sample_weight=sample_weight)
+            if fitted_scaler is None:
+                model.fit(X, y, estimator__sample_weight=sample_weight)
+            else:
+                # Keep the scaler in the saved pipeline, but bypass it during fitting.
+                model.set_params(scaler=fitted_scaler)
+                model.named_steps["estimator"].fit(X, y, sample_weight=sample_weight)
 
         self.model_ = model
         self.feature_format_ = 'csr'
@@ -150,10 +168,18 @@ class PurchaseRanker:
         self._validate_csr(X)
         return self._predict(X)
 
-    def _predict(self, X):
+    def predict_scaled_csr(self, X):
+        """Score CSR already transformed by this Linear ranker's scaler."""
+        if self.model_ is None or self.algorithm != "LINEAR":
+            raise RuntimeError("A fitted Linear ranker is required")
+        self._validate_csr(X)
+        return self._predict(X, model=self.model_.named_steps["estimator"])
+
+    def _predict(self, X, model=None):
+        model = self.model_ if model is None else model
         if self.objective == "CLASSIFICATION":
-            return self.model_.predict_proba(X)[:, 1]
-        return self.model_.predict(X)
+            return model.predict_proba(X)[:, 1]
+        return model.predict(X)
 
     def save(self, path):
         path = Path(path)
