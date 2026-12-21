@@ -6,15 +6,35 @@ Thesis research implementation for ranking customers by target category purchase
 
 Copy the following cells into your Colab notebook.
 
-### Setup
+### Install for the first time
+
+Choose the source branch:
 
 ```python
+# main
+%pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@main"
+
+# Or the development branch (run instead of the command above)
+# %pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@perf/sparse-csr"
+```
+
+### Update to the latest code
+
+Uninstall only buyrank, then install again from the desired branch. This fetches the latest code even when the package version has not changed and also installs missing dependencies.
+
+```python
+%pip uninstall -y buyrank
+
 # Latest code on main
 %pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@main"
 
-# Or pin a published release tag such as v0.2.0 once available
-# %pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@v0.2.0"
+# Or latest code on the development branch (run instead of the install command above)
+# %pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@perf/sparse-csr"
 ```
+
+Restart the Colab session after updating, then run the setup cell below.
+
+### Setup
 
 ```python
 from pathlib import Path
@@ -24,21 +44,13 @@ from buyrank.model import Experiment
 
 drive.mount("/content/drive")
 config = ExperimentConfig(product=258)
-project_root = Path("/content/drive/MyDrive") / input("Project folder or absolute path: ").strip()
+project_root = Path("/content/drive/MyDrive/ThesisProject")
 exp = Experiment(config, project_root)
 ```
 
-### Update an existing Colab installation
-
-```python
-%pip install --force-reinstall --no-deps "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@main"
-```
-
-This command assumes the dependencies are already installed. If you have imported `buyrank`, restart the Colab session, then rerun the imports and recreate `exp`. Use the setup install command if dependency requirements have changed.
-
 ### Prepare data once
 
-For this project, enter `ThesisProject` at the prompt. Place the raw Parquet files in `raw_data/` relative to `project_root`. Run this cell on the first use of a category and whenever the raw data, cutoffs, feature or label windows, or affinity settings change.
+Place the raw Parquet files in `raw_data/` relative to `project_root`. Run this cell on the first use of a category and whenever the raw data, cutoffs, feature or label windows, or affinity settings change.
 
 ```python
 exp.prepare_data()
