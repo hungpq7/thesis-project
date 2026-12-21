@@ -1,4 +1,4 @@
-"""Customer-level features and temporal datasets."""
+"""Customer-level features and temporal dataset."""
 import pandas as pd
 from .labels import build_labels
 

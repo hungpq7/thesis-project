@@ -47,7 +47,7 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
     exp = Experiment(ExperimentConfig(n_trials_linear=1), tmp_path)
 
     def load_data():
-        exp.datasets = {split: df for split in ("train", "valid", "test")}
+        exp.dataset = {split: df for split in ("train", "valid", "test")}
 
     monkeypatch.setattr(exp, "load_data", load_data)
     for label, expected in (("binary", [0, 1, 1]), ("count", [0, 3, 7])):
@@ -61,7 +61,7 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         assert score_labels == [[0, 1, 1]]
         evaluator = Experiment(exp.config, tmp_path)
         validation = df.assign(lb_count=[0, 9, 11])
-        monkeypatch.setattr(evaluator, "load_data", lambda: evaluator.datasets.update(
+        monkeypatch.setattr(evaluator, "load_data", lambda: evaluator.dataset.update(
             train=df, valid=validation, test=df
         ))
         with pytest.raises(FileNotFoundError, match="refit"):
@@ -74,15 +74,20 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         assert fitted_labels == [expected, expected, expected_test_fit]
         assert score_labels == [[0, 1, 1]] * 3
         fresh = Experiment(exp.config, tmp_path)
-        monkeypatch.setattr(fresh, "load_data", lambda: fresh.datasets.update(
-            train=df, valid=validation, test=df
-        ))
+        load_calls = []
+
+        def load_fresh():
+            load_calls.append(True)
+            fresh.dataset.update(train=df, valid=validation, test=df)
+
+        monkeypatch.setattr(fresh, "load_data", load_fresh)
         fresh.evaluate("valid", **candidate)
         fresh.evaluate("test", **candidate)
         assert fitted_labels == [expected, expected, expected_test_fit]
         fresh.refit("test", **candidate)
         assert fitted_labels[-2:] == [expected_test_fit] * 2
         assert len(fitted_labels) == 4
+        assert len(load_calls) == 1
         assert (tmp_path / f"model/258/runs/linear-mse-{label}/test_recall.csv").is_file()
 
     with pytest.raises(ValueError, match="Logistic"):
@@ -92,8 +97,8 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
 def test_load_legacy_label_columns(tmp_path):
     for split in ("train", "valid", "test"):
         pd.DataFrame({"lb_clf": [0, 1], "lb_reg": [0, 2]}).to_parquet(tmp_path / f"df_{split}.parquet")
-    datasets, _ = load_dataset(tmp_path)
-    assert datasets["train"].columns.tolist() == ["lb_binary", "lb_count"]
+    dataset, _ = load_dataset(tmp_path)
+    assert dataset["train"].columns.tolist() == ["lb_binary", "lb_count"]
 
 
 def test_run_reports_missing_parquet(tmp_path):

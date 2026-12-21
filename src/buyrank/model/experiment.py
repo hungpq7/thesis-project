@@ -24,7 +24,8 @@ class Experiment:
         self.params_path = self.model_dir.parent / "best_params.csv"
         self.report_dir = self.model_dir
         self.candidate = (None, None, None)
-        self.datasets = {}
+        self.dataset = {}
+        self._data_versions = {}
         self.best_params = {}
         self.studies = {}
         self.models = {}
@@ -33,15 +34,28 @@ class Experiment:
         con = connect(self.raw_dir)
         try:
             self.feature_cats = select_feature_categories(con, self.config)
-            self.datasets = build_splits(con, self.config, self.feature_cats)
-            save_dataset(self.processed_dir, self.datasets, self.feature_cats)
+            self.dataset = build_splits(con, self.config, self.feature_cats)
+            save_dataset(self.processed_dir, self.dataset, self.feature_cats)
+            self._record_data_versions()
         finally:
             con.close()
-        return self.datasets
+        return self.dataset
 
     def load_data(self):
-        self.datasets, self.feature_cats = load_dataset(self.processed_dir)
-        return self.datasets
+        """Reload the prepared splits from disk into the dataset cache."""
+        self.dataset, self.feature_cats = load_dataset(self.processed_dir)
+        self._record_data_versions()
+        return self.dataset
+
+    def _record_data_versions(self):
+        self._data_versions = {
+            split: (self.processed_dir / f"df_{split}.parquet").stat().st_mtime_ns
+            for split in self.dataset
+        }
+
+    def _ensure_data_loaded(self):
+        if not self.dataset:
+            self.load_data()
 
     def _tuning_candidates(self, algorithm, objective, label):
         budgets = {
@@ -86,8 +100,8 @@ class Experiment:
             _, fit_label, selected, name = key
             trials, startup_trials = budgets[name]
             best_params[key], studies[key] = tune_ranker(
-                self.datasets["train"],
-                self.datasets["valid"],
+                self.dataset["train"],
+                self.dataset["valid"],
                 OBJECTIVES[selected],
                 name.upper(),
                 n_trials=trials,
@@ -104,11 +118,11 @@ class Experiment:
         return self.best_params
 
     def train(self):
-        features = [c for c in self.datasets["train"] if c.startswith("ft_")]
+        features = [c for c in self.dataset["train"] if c.startswith("ft_")]
         for key, params in self.best_params.items():
             _, label, objective, algorithm = key
             ranker = PurchaseRanker(OBJECTIVES[objective], algorithm.upper(), features)
-            ranker.fit(self.datasets["train"], params, label=label)
+            ranker.fit(self.dataset["train"], params, label=label)
             model_dir = self.model_dir / algorithm.upper() / OBJECTIVES[objective] / label
             ranker.save(model_dir / "ranker.joblib")
             self.models[key] = ranker
@@ -136,11 +150,10 @@ class Experiment:
             raise FileNotFoundError(
                 f"Missing fitted parameters in {self.params_path} for {missing}. Run exp.run() first."
             )
-        self.load_data()
+        self._ensure_data_loaded()
         fit_split = "train" if split == "valid" else "valid"
-        fit_path = self.processed_dir / f"df_{fit_split}.parquet"
-        fit_version = fit_path.stat().st_mtime_ns if fit_path.is_file() else None
-        features = [c for c in self.datasets["train"] if c.startswith("ft_")]
+        fit_version = self._data_versions.get(fit_split)
+        features = [c for c in self.dataset["train"] if c.startswith("ft_")]
         return configurations, report_dir, saved_params, fit_split, fit_version, features
 
     def _evaluation_model_path(self, key, split):
@@ -156,7 +169,7 @@ class Experiment:
         for key in configurations:
             _, fit_label, selected, name = key
             ranker = PurchaseRanker(OBJECTIVES[selected], name.upper(), features)
-            ranker.fit(self.datasets[fit_split], saved_params[key], label=fit_label)
+            ranker.fit(self.dataset[fit_split], saved_params[key], label=fit_label)
             ranker.fit_data_version_ = fit_version
             model_path = self._evaluation_model_path(key, split)
             ranker.save(model_path)
@@ -168,7 +181,7 @@ class Experiment:
         configurations, report_dir, saved_params, _, fit_version, features = self._evaluation_context(
             split, algorithm, objective, label
         )
-        frame = self.datasets[split]
+        frame = self.dataset[split]
         scores = pd.DataFrame({"lb_binary": frame["lb_binary"]}, index=frame.index)
         for key in configurations:
             _, _, selected, name = key
@@ -191,5 +204,5 @@ class Experiment:
         Example: run(algorithm="linear", objective="poisson").
         """
         self._tuning_candidates(algorithm, objective, label)
-        self.load_data()
+        self._ensure_data_loaded()
         return self.tune(algorithm=algorithm, objective=objective, label=label)

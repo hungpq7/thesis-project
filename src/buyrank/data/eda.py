@@ -101,6 +101,6 @@ def get_label_distribution(df, rare_threshold=5):
     return pd.DataFrame({"buy_count": [str(x) if x < rare_threshold else f"{rare_threshold}+" for x in counts.index],
                          "num_customers": counts.values, "percentage": counts.values / max(counts.sum(), 1) * 100})
 
-def get_split_summary(datasets):
+def get_split_summary(dataset):
     return pd.DataFrame([{"set": name, "total": len(df), "positive": int(df.lb_binary.sum()),
-                          "percent": df.lb_binary.mean() if len(df) else 0} for name, df in datasets.items()]).set_index("set")
+                          "percent": df.lb_binary.mean() if len(df) else 0} for name, df in dataset.items()]).set_index("set")
