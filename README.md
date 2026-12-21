@@ -24,6 +24,14 @@ project_root = Path("/content/drive/MyDrive") / input("Project folder or absolut
 exp = Experiment(config, project_root)
 ```
 
+### Update an existing Colab installation
+
+```python
+%pip install --force-reinstall --no-deps "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@main"
+```
+
+This command assumes the dependencies are already installed. If you have imported `buyrank`, restart the Colab session, then rerun the imports and recreate `exp`. Use the setup install command if dependency requirements have changed.
+
 ### Prepare data once
 
 For this project, enter `ThesisProject` at the prompt. Place the raw Parquet files in `raw_data/` relative to `project_root`. Run this cell on the first use of a category and whenever the raw data, cutoffs, feature or label windows, or affinity settings change.
