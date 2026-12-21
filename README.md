@@ -7,23 +7,9 @@ Customer purchase interest ranking for thesis research.
 
 ## Colab
 
-### 1. Install
+### 1. Install or update
 
-Choose one branch.
-
-**main**
-
-```python
-%pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@main"
-```
-
-**develop**
-
-```python
-%pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@develop"
-```
-
-### 2. Update code
+Run one cell for the desired branch, whether installing for the first time or updating.
 
 **main**
 
@@ -39,9 +25,9 @@ Choose one branch.
 %pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@develop"
 ```
 
-Only buyrank is reinstalled; missing or incompatible dependencies are resolved. Restart the Colab session after updating.
+If buyrank was already imported, restart the Colab session.
 
-### 3. Setup
+### 2. Setup
 
 ```python
 from pathlib import Path
@@ -55,7 +41,7 @@ project_root = Path("/content/drive/MyDrive/ThesisProject")
 exp = Experiment(config, project_root)
 ```
 
-### 4. Prepare data
+### 3. Prepare data
 
 Place raw Parquet files in `raw_data/`. Run once per product or when data/config changes.
 
@@ -77,7 +63,7 @@ preprocessed/<product>/
 
 Features use CSR; labels contain client IDs, `lb_binary` and `lb_count`. Row and feature order match Parquet. Rebuild older Parquet-only data before tuning on `develop`.
 
-### 5. Tune
+### 4. Tune
 
 ```python
 candidate = dict(algorithm="lightgbm", objective="poisson", label="count")
@@ -93,7 +79,7 @@ On `develop`, tuning loads train/valid NPZ once, never the test split. Linear sc
 
 Parameters are saved to `model/best_params.csv` with columns `product,label,objective,algorithm,param_name,param_value,seconds`. Each run replaces only selected candidates.
 
-### 6. Refit and evaluate
+### 5. Refit and evaluate
 
 ```python
 exp.refit("valid", **candidate)
