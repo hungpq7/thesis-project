@@ -10,6 +10,9 @@ def test_temporal_boundaries():
     df = build_dataset(con, "2022-10-24", 258, [999])
     assert df.loc[7, "lb_count"] == 1
     assert df.loc[7, "ft_cat_999_buy_count"] == 1
+    assert df.loc[7, "ft_cat_258_add_cart_count"] == 0
+    assert df.loc[7, "ft_cat_258_remove_cart_count"] == 0
+    assert not df.filter(like="ft_").isna().any().any()
     con.close()
 
 
