@@ -9,25 +9,35 @@ Customer purchase interest ranking for thesis research.
 
 ### 1. Install
 
-Run one command:
+Choose one branch.
+
+**main**
 
 ```python
-# Stable
 %pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@main"
+```
 
-# Experimental (alternative)
-# %pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@develop"
+**develop**
+
+```python
+%pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@develop"
 ```
 
 ### 2. Update code
 
-Uninstall, then rerun the install command for your chosen branch.
+**main**
 
 ```python
-%pip uninstall -y buyrank
+%pip install --force-reinstall "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@main"
 ```
 
-Restart the Colab session after updating.
+**develop**
+
+```python
+%pip install --force-reinstall "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@develop"
+```
+
+This also reinstalls dependencies. Restart the Colab session after updating.
 
 ### 3. Setup
 
