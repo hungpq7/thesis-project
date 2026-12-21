@@ -61,7 +61,7 @@ preprocessed/<product>/
   split_summary.csv
 ```
 
-Features use CSR; labels contain client IDs, `lb_binary` and `lb_count`. Row and feature order match Parquet. Rebuild older Parquet-only data before tuning on `develop`.
+Features use CSR; labels contain only `lb_binary` and `lb_count`. Client IDs remain in Parquet. Row and feature order match Parquet. Existing NPZ files with client IDs still work. Rebuild older Parquet-only data before tuning on `develop`.
 
 ### 4. Tune
 

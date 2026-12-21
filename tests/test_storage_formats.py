@@ -2,13 +2,13 @@ import json
 import numpy as np
 import pandas as pd
 from scipy.sparse import load_npz
-from buyrank.data.storage import save_dataset, load_dataset
+from buyrank.data.storage import save_dataset, load_dataset, load_model_inputs
 
 
 def test_save_tabular_and_model_input(tmp_path):
     frame = pd.DataFrame(
         {"ft_b": [0, 2], "ft_a": [3, 0], "lb_binary": [0, 1], "lb_count": [0, 4]},
-        index=pd.Index([101, 102], name="client_id"),
+        index=pd.Index([102, 101], name="client_id"),
     )
     dataset = {split: frame for split in ("train", "valid", "test")}
     save_dataset(tmp_path, dataset, [258])
@@ -21,7 +21,22 @@ def test_save_tabular_and_model_input(tmp_path):
         assert X.format == "csr"
         np.testing.assert_array_equal(X.toarray(), frame[["ft_b", "ft_a"]].to_numpy())
         with np.load(tmp_path / "model_input" / f"y_{split}.npz") as y:
-            np.testing.assert_array_equal(y["client_id"], frame.index)
+            assert set(y.files) == {"lb_binary", "lb_count"}
             for col in ("lb_binary", "lb_count"):
                 np.testing.assert_array_equal(y[col], frame[col])
     assert (tmp_path / "split_summary.csv").is_file()
+
+    # Older NPZ files may still contain client IDs; the model loader ignores them.
+    np.savez_compressed(
+        tmp_path / "model_input" / "y_train.npz",
+        client_id=frame.index.to_numpy(),
+        lb_binary=frame["lb_binary"].to_numpy(),
+        lb_count=frame["lb_count"].to_numpy(),
+    )
+    inputs, features = load_model_inputs(tmp_path)
+    assert features == ["ft_b", "ft_a"]
+    for split, (X, labels) in inputs.items():
+        np.testing.assert_array_equal(X.toarray(), frame[features].to_numpy())
+        assert set(labels) == {"lb_binary", "lb_count"}
+        for col in labels:
+            np.testing.assert_array_equal(labels[col], frame[col].to_numpy())

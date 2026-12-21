@@ -66,12 +66,8 @@ def save_dataset(directory, dataset, feature_cats):
             raise ValueError(f"Inconsistent feature columns in {name}")
         df.to_parquet(tabular / f"df_{name}.parquet")
         save_npz(model_input / f"X_{name}.npz", _to_csr(df, features))
-        client_id = df.index.to_numpy()
-        if client_id.dtype.kind == "O":
-            client_id = client_id.astype(str)
         np.savez_compressed(
             model_input / f"y_{name}.npz",
-            client_id=client_id,
             lb_binary=df["lb_binary"].to_numpy(),
             lb_count=df["lb_count"].to_numpy(),
         )
