@@ -2,6 +2,7 @@
 from time import perf_counter
 
 import optuna
+from ..data.storage import _to_csr
 from .ranker import PurchaseRanker
 from .metrics import recall_at_k
 def suggest_params(trial, algorithm):
@@ -26,16 +27,28 @@ def suggest_params(trial, algorithm):
 
 
 def tune_ranker(df_train, df_valid, objective, algorithm, n_trials, random_state=42, *, n_startup_trials=None, label=None):
-    if n_startup_trials is None:
-        n_startup_trials = 5 if algorithm == "LINEAR" else 10
+    """Compatibility wrapper for callers providing DataFrames."""
     features = [col for col in df_train if col.startswith("ft_")]
     binary_col = "lb_binary" if "lb_binary" in df_valid else "lb_clf"
+    return tune_ranker_csr(
+        _to_csr(df_train, features), df_train,
+        _to_csr(df_valid, features), df_valid[binary_col].to_numpy(), features,
+        objective, algorithm, n_trials, random_state,
+        n_startup_trials=n_startup_trials, label=label,
+    )
+
+
+def tune_ranker_csr(X_train, y_train, X_valid, y_valid_binary, features,
+                    objective, algorithm, n_trials, random_state=42, *,
+                    n_startup_trials=None, label=None):
+    if n_startup_trials is None:
+        n_startup_trials = 5 if algorithm == "LINEAR" else 10
 
     def objective_fn(trial):
         params = suggest_params(trial, algorithm)
         ranker = PurchaseRanker(objective=objective, algorithm=algorithm, ft_cols=features)
-        ranker.fit(df_train, params, label=label)
-        return float(recall_at_k(df_valid[binary_col], ranker.predict(df_valid), top_k=0.2))
+        ranker.fit_csr(X_train, y_train, params, label=label)
+        return float(recall_at_k(y_valid_binary, ranker.predict_csr(X_valid), top_k=0.2))
     def log_progress(study, trial):
         number = trial.number + 1
         if number % 5 == 0:

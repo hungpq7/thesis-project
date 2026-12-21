@@ -2,7 +2,7 @@ import pandas as pd
 import pytest
 
 from buyrank import ExperimentConfig
-from buyrank.data.storage import load_dataset
+from buyrank.data.storage import load_dataset, save_dataset
 from buyrank.model import Experiment
 from buyrank.model import experiment as experiment_module
 from buyrank.model import tuning as tuning_module
@@ -46,8 +46,10 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
     monkeypatch.setattr(experiment_module, "evaluate_predictions", record_evaluation)
     exp = Experiment(ExperimentConfig(n_trials_linear=1), tmp_path)
 
+    save_dataset(exp.processed_dir, {"train": df, "valid": df}, [])
+
     def load_data():
-        exp.dataset = {split: df for split in ("train", "valid", "test")}
+        pytest.fail("run() must not load Parquet")
 
     monkeypatch.setattr(exp, "load_data", load_data)
     for label, expected in (("binary", [0, 1, 1]), ("count", [0, 3, 7])):
@@ -55,6 +57,7 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         score_labels.clear()
         candidate = dict(algorithm="linear", objective="mse", label=label)
         best_params = exp.run(**candidate)
+        assert not exp.dataset
         assert list(best_params) == [(258, label, "mse", "linear")]
         assert fitted_labels == [expected]
         assert not list(tmp_path.glob(f"model/258/LINEAR/REGRESSION/{label}/**/*.joblib"))
@@ -103,10 +106,60 @@ def test_load_legacy_label_columns(tmp_path):
     assert summary.loc["valid"].to_dict() == dict(n_rows=2, n_positive=1, n_selected_05=1, n_selected_10=1, n_selected_20=1)
 
 
-def test_run_reports_missing_parquet(tmp_path):
+def test_run_reports_missing_model_inputs(tmp_path):
     exp = Experiment(ExperimentConfig(), tmp_path)
     with pytest.raises(FileNotFoundError) as exc:
         exp.run(algorithm="linear", objective="mse")
     assert "exp.prepare_data()" in str(exc.value)
-    for split in ("train", "valid", "test"):
-        assert str(exp.processed_dir / "tabular" / f"df_{split}.parquet") in str(exc.value)
+    assert "feature_names.json" in str(exc.value)
+    for split in ("train", "valid"):
+        for prefix in ("X", "y"):
+            assert str(exp.processed_dir / "model_input" / f"{prefix}_{split}.npz") in str(exc.value)
+    assert "X_test.npz" not in str(exc.value)
+
+
+def test_run_reuses_npz_matrices_across_algorithms_and_trials(tmp_path, monkeypatch):
+    from scipy.sparse import isspmatrix_csr
+    from buyrank.model import ranker as ranker_module
+
+    df = pd.DataFrame({"ft_b": [0, 1, 2], "ft_a": [1, 0, 2],
+                       "lb_binary": [0, 1, 1], "lb_count": [0, 3, 7]})
+    exp = Experiment(ExperimentConfig(n_trials_linear=2, n_trials_lightgbm=2), tmp_path)
+    save_dataset(exp.processed_dir, {"train": df, "valid": df}, [])
+    for path in (exp.processed_dir / "tabular").glob("*.parquet"):
+        path.unlink()
+
+    def no_conversion(*args, **kwargs):
+        pytest.fail("NPZ run must not convert a DataFrame")
+
+    monkeypatch.setattr(ranker_module, "_to_csr", no_conversion)
+    monkeypatch.setattr(tuning_module, "_to_csr", no_conversion)
+    train_matrices, valid_matrices = [], []
+
+    class Estimator:
+        def fit(self, X, y, **kwargs):
+            assert isspmatrix_csr(X)
+            train_matrices.append(X)
+
+        def predict(self, X):
+            assert isspmatrix_csr(X)
+            valid_matrices.append(X)
+            return X[:, 0].toarray().ravel()
+
+        def predict_proba(self, X):
+            import numpy as np
+            p = self.predict(X) / 2
+            return np.column_stack([1 - p, p])
+
+    monkeypatch.setattr(PurchaseRanker, "_build_linear", lambda self, params: Estimator())
+    monkeypatch.setattr(PurchaseRanker, "_build_lightgbm", lambda self, params: Estimator())
+    best_params = exp.run()
+    assert len(best_params) == 6
+    assert len(train_matrices) == len(valid_matrices) == 12
+    assert all(X is train_matrices[0] for X in train_matrices)
+    assert all(X is valid_matrices[0] for X in valid_matrices)
+    assert not exp.dataset
+    monkeypatch.setattr(PurchaseRanker, "save", lambda self, path: path)
+    exp.train()
+    assert len(exp.models) == 6
+    assert not exp.dataset

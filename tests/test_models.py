@@ -16,6 +16,13 @@ def test_ranker_roundtrip(tmp_path, algorithm, objective):
     params = {"n_jobs": 2, "n_estimators": 5} if algorithm == "LIGHTGBM" else {"lambda_l2": 1.0}
     ranker = PurchaseRanker(objective, algorithm, ["ft_a"]).fit(data, params)
     scores = ranker.predict(data)
+    X = _to_csr(data, ["ft_a"])
+    before = X.copy()
+    csr_ranker = PurchaseRanker(objective, algorithm, ["ft_a"]).fit_csr(
+        X, {"lb_binary": data["lb_binary"].to_numpy(), "lb_count": data["lb_count"].to_numpy()}, params
+    )
+    np.testing.assert_allclose(csr_ranker.predict_csr(X), scores)
+    np.testing.assert_array_equal(X.data, before.data)
     assert len(scores) == len(data)
     path = ranker.save(tmp_path / "ranker.joblib")
     np.testing.assert_allclose(scores, PurchaseRanker.load(path).predict(data))

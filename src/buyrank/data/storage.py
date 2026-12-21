@@ -3,7 +3,7 @@ from pathlib import Path
 import json
 import pandas as pd
 import numpy as np
-from scipy.sparse import csc_matrix, save_npz
+from scipy.sparse import csc_matrix, isspmatrix_csr, load_npz, save_npz
 
 TOP_K_PERCENTAGES = (5, 10, 20)
 
@@ -78,6 +78,37 @@ def save_dataset(directory, dataset, feature_cats):
     (directory / "feature_names.json").write_text(json.dumps(features))
     (directory / "feature_cats.json").write_text(json.dumps([int(c) for c in feature_cats]))
     save_split_summary(directory, dataset)
+
+def load_model_inputs(directory, splits=("train", "valid")):
+    """Load only requested sparse features and fitting/scoring labels."""
+    directory = Path(directory)
+    model_input = directory / "model_input"
+    features_path = directory / "feature_names.json"
+    paths = [features_path] + [
+        model_input / f"{prefix}_{split}.npz"
+        for split in splits for prefix in ("X", "y")
+    ]
+    missing = [str(path) for path in paths if not path.is_file()]
+    if missing:
+        raise FileNotFoundError(
+            "Missing preprocessed model inputs. Run exp.prepare_data() first.\n"
+            + "\n".join(missing)
+        )
+    features = json.loads(features_path.read_text())
+    if not features or len(set(features)) != len(features):
+        raise ValueError("feature_names.json must contain nonempty, unique feature names")
+    inputs = {}
+    for split in splits:
+        X = load_npz(model_input / f"X_{split}.npz")
+        if not isspmatrix_csr(X) or X.shape[1] != len(features):
+            raise ValueError(f"Invalid CSR feature matrix for {split}")
+        with np.load(model_input / f"y_{split}.npz", allow_pickle=False) as archive:
+            labels = {name: archive[name] for name in ("lb_binary", "lb_count")}
+        if any(y.shape != (X.shape[0],) for y in labels.values()):
+            raise ValueError(f"Feature/label row mismatch for {split}")
+        inputs[split] = (X, labels)
+    return inputs, features
+
 
 def load_dataset(directory):
     directory = Path(directory)

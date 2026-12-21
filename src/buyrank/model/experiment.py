@@ -3,11 +3,11 @@ from pathlib import Path
 import json
 import pandas as pd
 from ..data.loading import connect
-from ..data.storage import save_dataset, load_dataset, tabular_path
+from ..data.storage import save_dataset, load_dataset, load_model_inputs, tabular_path
 from ..data.affinity import select_feature_categories
 from ..data.features import build_splits
 from .ranker import PurchaseRanker
-from .tuning import tune_ranker
+from .tuning import tune_ranker_csr
 from .metrics import evaluate_predictions
 from .params import load_params, save_params
 
@@ -97,14 +97,20 @@ class Experiment:
     def tune(self, *, algorithm=None, objective=None, label=None):
         """Tune selected configurations, using all options for each omitted filter."""
         configurations, report_dir, budgets = self._tuning_candidates(algorithm, objective, label)
+        self.dataset = {}
+        self._data_versions = {}
+        inputs, features = load_model_inputs(self.processed_dir)
+        X_train, y_train = inputs["train"]
+        X_valid, y_valid = inputs["valid"]
         best_params = {}
         studies = {}
         for key in configurations:
             _, fit_label, selected, name = key
             trials, startup_trials = budgets[name]
-            best_params[key], studies[key] = tune_ranker(
-                self.dataset["train"],
-                self.dataset["valid"],
+            best_params[key], studies[key] = tune_ranker_csr(
+                X_train, y_train,
+                X_valid, y_valid["lb_binary"],
+                features,
                 OBJECTIVES[selected],
                 name.upper(),
                 n_trials=trials,
@@ -121,11 +127,16 @@ class Experiment:
         return self.best_params
 
     def train(self):
-        features = [c for c in self.dataset["train"] if c.startswith("ft_")]
+        if not self.best_params:
+            return self.models
+        self.dataset = {}
+        self._data_versions = {}
+        inputs, features = load_model_inputs(self.processed_dir, splits=("train",))
+        X_train, y_train = inputs["train"]
         for key, params in self.best_params.items():
             _, label, objective, algorithm = key
             ranker = PurchaseRanker(OBJECTIVES[objective], algorithm.upper(), features)
-            ranker.fit(self.dataset["train"], params, label=label)
+            ranker.fit_csr(X_train, y_train, params, label=label)
             model_dir = self.model_dir / algorithm.upper() / OBJECTIVES[objective] / label
             ranker.save(model_dir / "ranker.joblib")
             self.models[key] = ranker
@@ -252,6 +263,4 @@ class Experiment:
 
         Example: run(algorithm="linear", objective="poisson").
         """
-        self._tuning_candidates(algorithm, objective, label)
-        self._ensure_data_loaded()
         return self.tune(algorithm=algorithm, objective=objective, label=label)

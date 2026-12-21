@@ -1,5 +1,6 @@
 # @title `PurchaseRanker`
 import numpy as np
+from scipy.sparse import isspmatrix_csr
 from ..data.storage import _to_csr
 import lightgbm as lgb
 import joblib
@@ -76,6 +77,14 @@ class PurchaseRanker:
         ])
 
     def fit(self, df_train, params=None, *, label=None):
+        return self.fit_csr(_to_csr(df_train, self.ft_cols), df_train, params, label=label)
+
+    def _validate_csr(self, X):
+        if not isspmatrix_csr(X) or X.shape[1] != len(self.ft_cols):
+            raise ValueError("Expected CSR matrix matching ft_cols")
+
+    def fit_csr(self, X, labels, params=None, *, label=None):
+        self._validate_csr(X)
         model_params = dict(params or {})
         pos_weight = float(model_params.pop("pos_weight", 1.0))
 
@@ -84,7 +93,6 @@ class PurchaseRanker:
         if "objective" in model_params:
             raise ValueError("Set objective through PurchaseRanker.__init__")
 
-        X = _to_csr(df_train, self.ft_cols)
         if label is None:
             label = "binary" if self.objective == "CLASSIFICATION" else "count"
         if label not in ("binary", "count"):
@@ -92,10 +100,12 @@ class PurchaseRanker:
         if self.objective == "CLASSIFICATION" and label == "count":
             raise ValueError("Logistic loss requires label='binary'")
         label_col = self.lb_binary_col if label == "binary" else self.lb_count_col
-        if label_col not in df_train:
+        if label_col not in labels:
             legacy = {"lb_binary": "lb_clf", "lb_count": "lb_reg"}
             label_col = legacy.get(label_col, label_col)
-        y = df_train[label_col].to_numpy(dtype=float)
+        y = np.asarray(labels[label_col], dtype=float)
+        if y.shape != (X.shape[0],):
+            raise ValueError("Feature/label row mismatch")
 
         if not np.isfinite(y).all():
             raise ValueError(f"{label_col} contains missing or infinite values")
@@ -128,8 +138,19 @@ class PurchaseRanker:
         if self.model_ is None:
             raise RuntimeError("Call fit() before predict()")
 
-        X = (_to_csr(df_pred, self.ft_cols) if getattr(self, 'feature_format_', None) == 'csr'
-             else df_pred[self.ft_cols])
+        if getattr(self, 'feature_format_', None) == 'csr':
+            return self.predict_csr(_to_csr(df_pred, self.ft_cols))
+        return self._predict(df_pred[self.ft_cols])
+
+    def predict_csr(self, X):
+        if self.model_ is None:
+            raise RuntimeError("Call fit() before predict()")
+        if getattr(self, 'feature_format_', None) != 'csr':
+            raise ValueError("This ranker was not fitted with CSR features")
+        self._validate_csr(X)
+        return self._predict(X)
+
+    def _predict(self, X):
         if self.objective == "CLASSIFICATION":
             return self.model_.predict_proba(X)[:, 1]
         return self.model_.predict(X)
