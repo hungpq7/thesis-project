@@ -3,13 +3,13 @@ import numpy as np
 import lightgbm as lgb
 import joblib
 from pathlib import Path
-from sklearn.preprocessing import FunctionTransformer, StandardScaler
+from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import Pipeline
 from sklearn.linear_model import LogisticRegression, Ridge, PoissonRegressor
 
 
 def _copy_linear_features(features):
-    """Give the in-place scaler an owned floating-point array."""
+    """Support loading rankers saved with the previous copy-features step."""
     return features.to_numpy(dtype=np.float64, copy=True)
 
 
@@ -70,8 +70,7 @@ class PurchaseRanker:
             estimator = PoissonRegressor(**model_params)
 
         return Pipeline([
-            ("copy_features", FunctionTransformer(_copy_linear_features)),
-            ("scaler", StandardScaler(copy=False)),
+            ("scaler", StandardScaler()),
             ("estimator", estimator),
         ])
 

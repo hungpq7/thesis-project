@@ -22,7 +22,8 @@ def test_linear_scaler_preserves_input_and_reuses_fit_statistics(tmp_path):
     original = frame.copy()
     ranker = PurchaseRanker("REGRESSION", "LINEAR", ["ft_a"]).fit(frame)
     scaler = ranker.model_.named_steps["scaler"]
-    assert scaler.copy is False
+    assert scaler.copy is True
+    assert "copy_features" not in ranker.model_.named_steps
     assert "imputer" not in ranker.model_.named_steps
     np.testing.assert_allclose(scaler.mean_, [3])
     np.testing.assert_allclose(scaler.scale_, [np.sqrt(5)])
