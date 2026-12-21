@@ -1,40 +1,35 @@
 # buyrank
 
-Thesis research implementation for ranking customers by target category purchase interest.
+Customer purchase interest ranking for thesis research.
+
+- `main`: stable code.
+- `develop`: experiments and new features.
 
 ## Colab
 
-Copy the following cells into your Colab notebook.
+### 1. Install
 
-### Install for the first time
-
-Choose the source branch:
+Run one command:
 
 ```python
-# main
+# Stable
 %pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@main"
 
-# Or the development branch (run instead of the command above)
-# %pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@perf/sparse-csr"
+# Experimental (alternative)
+# %pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@develop"
 ```
 
-### Update to the latest code
+### 2. Update code
 
-Uninstall only buyrank, then install again from the desired branch. This fetches the latest code even when the package version has not changed and also installs missing dependencies.
+Uninstall, then rerun the install command for your chosen branch.
 
 ```python
 %pip uninstall -y buyrank
-
-# Latest code on main
-%pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@main"
-
-# Or latest code on the development branch (run instead of the install command above)
-# %pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@perf/sparse-csr"
 ```
 
-Restart the Colab session after updating, then run the setup cell below.
+Restart the Colab session after updating.
 
-### Setup
+### 3. Setup
 
 ```python
 from pathlib import Path
@@ -48,67 +43,77 @@ project_root = Path("/content/drive/MyDrive/ThesisProject")
 exp = Experiment(config, project_root)
 ```
 
-### Prepare data once
+### 4. Prepare data
 
-Place the raw Parquet files in `raw_data/` relative to `project_root`. Run this cell on the first use of a category and whenever the raw data, cutoffs, feature or label windows, or affinity settings change.
+Place raw Parquet files in `raw_data/`. Run once per product or when data/config changes.
 
 ```python
 exp.prepare_data()
 ```
 
-This returns `None` and writes `tabular/df_{train,valid,test}.parquet`, `model_input/X_{train,valid,test}.npz` (CSR), `model_input/y_{train,valid,test}.npz` (client IDs and both labels), and shared `feature_names.json`, `feature_cats.json`, and `split_summary.csv` under `preprocessed/<product>/`. Rows and feature order match across formats. Existing flat Parquet layouts remain readable. Tuning and `train()` load the NPZ model inputs directly; older Parquet-only data must be prepared again before tuning. The default observation window covers the 28 days before each cutoff, including the first day and excluding the cutoff itself. `ft_cat_<product>_buy_count` counts purchases in the target category during this window. Rebuild Parquet from earlier versions and rerun tuning and refit for the updated feature set.
+On `develop`, this only saves files and returns `None`:
 
-### Tune and save parameters
+```text
+preprocessed/<product>/
+  tabular/df_{train,valid,test}.parquet
+  model_input/X_{train,valid,test}.npz
+  model_input/y_{train,valid,test}.npz
+  feature_names.json
+  feature_cats.json
+  split_summary.csv
+```
+
+Features use CSR; labels contain client IDs, `lb_binary` and `lb_count`. Row and feature order match Parquet. Rebuild older Parquet-only data before tuning on `develop`.
+
+### 5. Tune
 
 ```python
 candidate = dict(algorithm="lightgbm", objective="poisson", label="count")
 best_params = exp.run(**candidate)
 ```
 
-`run()` loads only train and validation CSR matrices and both labels from NPZ, reusing them across all selected configurations and trials. It does not load the test split or Parquet files. It returns the parameter set and updates one shared `model/best_params.csv` file with the columns `product,label,objective,algorithm,param_name,param_value,seconds`. Each tuning run replaces the parameter set for its selected combinations. Other combinations stay in the file. `param_value` uses JSON encoding to preserve its type. `seconds` records the wall-clock duration of the full Optuna search and repeats on each row for the same configuration. Rows from older CSVs can have a blank duration. This includes tuning fits. Call `refit()` to save fitted rankers, then `evaluate()` to score the splits. `run()` and `train()` clear the tabular cache and use local NPZ inputs; `refit()` and `evaluate()` still reuse the Parquet cache (`exp.dataset`) on the same `Experiment` object. `exp.prepare_data()` only writes artifacts and clears the dataset cache; it returns `None`. Call `exp.load_data()` explicitly to refresh it after another session rewrites the Parquet files. If prepared data is missing, run `exp.prepare_data()` first.
+- Algorithms: `linear`, `lightgbm`.
+- Objectives: `logistic` (binary), `mse` and `poisson` (binary or count; default count).
+- Linear: 15 trials (5 startup); LightGBM: 30 trials (10 startup).
+- Optimize validation Recall@20% using `lb_binary`.
 
-### Refit, then evaluate from saved models
+On `develop`, tuning loads train/valid NPZ once, never the test split. Linear scales sparse features per trial with `StandardScaler(with_mean=False)`.
+
+Parameters are saved to `model/best_params.csv` with columns `product,label,objective,algorithm,param_name,param_value,seconds`. Each run replaces only selected candidates.
+
+### 6. Refit and evaluate
 
 ```python
 exp.refit("valid", **candidate)
 exp.refit("test", **candidate)
-
 display(exp.evaluate("valid", **candidate))
 display(exp.evaluate("test", **candidate))
 ```
 
-To process both phases for the current product, use:
+Refit on train for validation, and validation for test. Rankers are saved under `model/<product>/<ALGORITHM>/<OBJECTIVE>/<label>/<split>/ranker.joblib`. Refit if a ranker is missing or stale. Refit/evaluate still load Parquet on `develop`.
+
+Batch mode:
 
 ```python
 exp.refit(candidate="new")
 results = exp.evaluate(candidate="new")
 ```
 
-Batch mode reads candidate keys from `model/best_params.csv`. Use `"all"` to refit or score every tuned candidate. Use `"new"` to select candidates missing any of the two rankers or two Recall reports. In `"new"` mode, refit builds missing rankers and evaluation scores both phases for selected candidates. Batch refit clears the corresponding per-candidate report when it rebuilds a ranker. Batch results are keyed by candidate and phase. Run refit before evaluation when models are missing.
+`"new"` handles missing rankers or metric reports; `"all"` handles every tuned candidate for the product. Older Recall-only reports are not considered complete.
 
-Reuse the same candidate after setup in a new session to load the same bundle. `refit('valid')` fits on train and `refit('test')` fits on validation. Rankers are saved under `model/<product>/<ALGORITHM>/<OBJECTIVE>/<label>/<split>/ranker.joblib`. In later sessions, call `evaluate()` directly with the same candidate. If a ranker is missing or stale, run `refit()` for that split again. Only load Joblib artifacts you trust. Recall always uses `lb_binary`. An explicit `label` chooses the fitting target. Logistic requires binary labels. MSE and Poisson accept either binary or count labels. If omitted, Logistic uses binary and MSE and Poisson use count.
+Metric files (`valid_metrics.csv`, `test_metrics.csv`) use columns `product,label,objective,algorithm,phase,metric,value`.
 
-Evaluation writes `valid_metrics.csv` and `test_metrics.csv` in long format: `product,label,objective,algorithm,phase,metric,value`. Every candidate records `tp_05/10/20`, `recall_05/10/20`, and `precision_05/10/20` using buyer labels. Binary-fit candidates also report `roc_auc` and `average_precision`. Count-fit candidates report `r2` and `rmse`. The split summary contains the shared denominators `n_positive` and `n_selected_05/10/20`. Loading existing Parquet creates the summary if it is missing.
+- All candidates: TP, Recall, Precision at 5%, 10%, 20%.
+- Binary: ROC AUC, average precision.
+- Count: R², RMSE.
 
-Use `exp.evaluate(candidate="new")` to generate metric files from existing compatible rankers. Older Recall-only CSVs do not count as completed metric reports.
-
-Filtered runs save metric reports under `model/<product>/runs/<algorithm>-<objective>[-<label>]/` relative to `project_root`. An unfiltered run uses `model/<product>/`.
-
-Each Linear configuration uses 15 trials: 5 startup trials and 10 TPE trials. Each LightGBM configuration uses 30 trials, including 10 startup trials. Tuning uses validation Recall@20%. The default six affinity periods use target windows ending before the training cutoff.
-
-## Model feature representation
-
-Both LightGBM and Linear use float64 SciPy CSR matrices. `run()` and `train()` load them directly from NPZ; the DataFrame fit and prediction APIs convert features to CSR. Conversion works column by column without materializing a full dense feature matrix. Prepared Parquet files and public DataFrame APIs are unchanged. Linear uses `StandardScaler(with_mean=False)` to preserve sparsity; scaling still runs per trial. Previously saved dense rankers retain their original prediction path. Re-tune and refit to use the new representation. Numerical results can differ due to solver and scaling changes.
+Split denominators are saved in `split_summary.csv` (`n_rows,n_positive,n_selected_05/10/20`). Filtered reports are under `model/<product>/runs/<algorithm>-<objective>[-<label>]/`.
 
 ## Development
+
 ```bash
 uv sync --extra viz
 uv run pytest
 ```
-
-## Packages
-- `buyrank.data`: Parquet, DuckDB, EDA, affinity and temporal features/labels.
-- `buyrank.plots`: optional visualization.
-- `buyrank.model`: ranker, optimization, recall and experiments.
 
 Results on the complete original dataset have not yet been independently reproduced.
