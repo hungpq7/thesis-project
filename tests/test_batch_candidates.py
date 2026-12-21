@@ -24,12 +24,12 @@ def test_batch_processes_tuned_candidates_and_repairs_incomplete_outputs(tmp_pat
     assert exp.evaluate(candidate="new") == {}
 
     report_dir = exp.model_dir / "runs" / "linear-mse-count"
-    (report_dir / "valid_recall.csv").unlink()
+    (report_dir / "valid_metrics.csv").rename(report_dir / "valid_recall.csv")
     assert exp.refit(candidate="new") == {key: {}}
     assert set(exp.evaluate(candidate="new")) == {key}
 
     models[key]["test"].unlink()
     assert set(exp.refit(candidate="new")[key]) == {"test"}
-    assert not (report_dir / "test_recall.csv").exists()
+    assert not (report_dir / "test_metrics.csv").exists()
     assert set(exp.evaluate(candidate="new")[key]) == {"valid", "test"}
     assert exp.evaluate(candidate="new") == {}

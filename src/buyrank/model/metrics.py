@@ -1,10 +1,12 @@
 import numpy as np
 import pandas as pd
-# @title `compare_recall`
+from sklearn.metrics import average_precision_score, r2_score, roc_auc_score, root_mean_squared_error
+
+from ..data.storage import TOP_K_PERCENTAGES, top_k_size
 
 def recall_at_k(y_true, y_pred, top_k=0.2):
     y_true = np.asarray(y_true)
-    n = max(1, int(len(y_true) * top_k))
+    n = top_k_size(len(y_true), top_k)
     top_idx = np.argsort(-np.asarray(y_pred))[:n]
     return y_true[top_idx].sum() / y_true.sum() if y_true.sum() else 0.0
 
@@ -27,3 +29,27 @@ def compare_recall(thresholds, df_pred_result, true_col='clf_label', pred_cols=N
 
     df_metrics_comparison = pd.DataFrame(metrics_data).set_index('Candidate')
     return df_metrics_comparison
+
+
+def evaluate_predictions(frame, predictions, label):
+    """Compute top-K buyer metrics and metrics specific to the fit label."""
+    binary = frame["lb_binary"].to_numpy()
+    predictions = np.asarray(predictions)
+    ranking = np.argsort(-predictions)
+    n_positive = binary.sum()
+    metrics = {}
+    for k in TOP_K_PERCENTAGES:
+        n_selected = top_k_size(len(binary), k / 100)
+        tp = int(binary[ranking[:n_selected]].sum())
+        metrics[f"tp_{k:02d}"] = tp
+        metrics[f"recall_{k:02d}"] = tp / n_positive if n_positive else 0.0
+        metrics[f"precision_{k:02d}"] = tp / n_selected if n_selected else 0.0
+
+    if label == "count":
+        count = frame["lb_count"].to_numpy()
+        metrics["r2"] = r2_score(count, predictions) if len(count) > 1 else np.nan
+        metrics["rmse"] = root_mean_squared_error(count, predictions) if len(count) else np.nan
+    else:
+        metrics["roc_auc"] = roc_auc_score(binary, predictions) if 0 < n_positive < len(binary) else np.nan
+        metrics["average_precision"] = average_precision_score(binary, predictions) if len(binary) else np.nan
+    return metrics

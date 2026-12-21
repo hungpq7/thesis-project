@@ -8,7 +8,7 @@ from ..data.affinity import select_feature_categories
 from ..data.features import build_splits
 from .ranker import PurchaseRanker
 from .tuning import tune_ranker
-from .metrics import compare_recall
+from .metrics import evaluate_predictions
 from .params import load_params, save_params
 
 
@@ -175,7 +175,7 @@ class Experiment:
             _, report_dir, _ = self._tuning_candidates(**filters)
             phases = ("valid", "test")
             missing_models = {phase for phase in phases if not self._evaluation_model_path(key, phase).is_file()}
-            report_paths = {phase: report_dir / f"{phase}_recall.csv" for phase in phases}
+            report_paths = {phase: report_dir / f"{phase}_metrics.csv" for phase in phases}
             missing_reports = any(not path.is_file() for path in report_paths.values())
             if candidate == "new" and not (missing_models or missing_reports):
                 continue
@@ -222,9 +222,9 @@ class Experiment:
             split, algorithm, objective, label
         )
         frame = self.dataset[split]
-        scores = pd.DataFrame({"lb_binary": frame["lb_binary"]}, index=frame.index)
+        rows = []
         for key in configurations:
-            _, _, selected, name = key
+            product, fit_label, selected, name = key
             model_path = self._evaluation_model_path(key, split)
             if not model_path.is_file():
                 raise FileNotFoundError(f"Missing ranker at {model_path}. Run exp.refit({split!r}) with the same candidate.")
@@ -232,10 +232,16 @@ class Experiment:
             if (ranker.params_ != saved_params[key] or ranker.ft_cols != features
                     or getattr(ranker, "fit_data_version_", None) != fit_version):
                 raise ValueError(f"Saved ranker is stale at {model_path}. Run exp.refit({split!r}) with the same candidate.")
-            scores[f"{name}_{selected}"] = ranker.predict(frame)
+            metrics = evaluate_predictions(frame, ranker.predict(frame), fit_label)
+            rows.extend(
+                (product, fit_label, selected, name, split, metric, value)
+                for metric, value in metrics.items()
+            )
         report_dir.mkdir(parents=True, exist_ok=True)
-        results = compare_recall([0.05, 0.1, 0.2], scores, true_col="lb_binary", pred_cols=list(scores.columns[1:]))
-        results.to_csv(report_dir / f"{split}_recall.csv")
+        results = pd.DataFrame(
+            rows, columns=["product", "label", "objective", "algorithm", "phase", "metric", "value"]
+        )
+        results.to_csv(report_dir / f"{split}_metrics.csv", index=False)
         return results
 
     def run(self, *, algorithm=None, objective=None, label=None):

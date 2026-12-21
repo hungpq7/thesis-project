@@ -32,18 +32,18 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
     monkeypatch.setattr(PurchaseRanker, "save", save)
     monkeypatch.setattr(PurchaseRanker, "load", staticmethod(saved_models.__getitem__))
     original_recall = tuning_module.recall_at_k
-    original_compare = experiment_module.compare_recall
+    original_evaluate = experiment_module.evaluate_predictions
 
     def record_validation(labels, *args, **kwargs):
         score_labels.append(labels.tolist())
         return original_recall(labels, *args, **kwargs)
 
-    def record_evaluation(thresholds, scores, *, true_col, pred_cols):
-        score_labels.append(scores[true_col].tolist())
-        return original_compare(thresholds, scores, true_col=true_col, pred_cols=pred_cols)
+    def record_evaluation(frame, predictions, label):
+        score_labels.append(frame["lb_binary"].tolist())
+        return original_evaluate(frame, predictions, label)
 
     monkeypatch.setattr(tuning_module, "recall_at_k", record_validation)
-    monkeypatch.setattr(experiment_module, "compare_recall", record_evaluation)
+    monkeypatch.setattr(experiment_module, "evaluate_predictions", record_evaluation)
     exp = Experiment(ExperimentConfig(n_trials_linear=1), tmp_path)
 
     def load_data():
@@ -88,7 +88,7 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         assert fitted_labels[-2:] == [expected_test_fit] * 2
         assert len(fitted_labels) == 4
         assert len(load_calls) == 1
-        assert (tmp_path / f"model/258/runs/linear-mse-{label}/test_recall.csv").is_file()
+        assert (tmp_path / f"model/258/runs/linear-mse-{label}/test_metrics.csv").is_file()
 
     with pytest.raises(ValueError, match="Logistic"):
         exp.run(algorithm="linear", objective="logistic", label="count")
@@ -99,6 +99,8 @@ def test_load_legacy_label_columns(tmp_path):
         pd.DataFrame({"lb_clf": [0, 1], "lb_reg": [0, 2]}).to_parquet(tmp_path / f"df_{split}.parquet")
     dataset, _ = load_dataset(tmp_path)
     assert dataset["train"].columns.tolist() == ["lb_binary", "lb_count"]
+    summary = pd.read_csv(tmp_path / "split_summary.csv").set_index("split")
+    assert summary.loc["valid"].to_dict() == dict(n_rows=2, n_positive=1, n_selected_05=1, n_selected_10=1, n_selected_20=1)
 
 
 def test_run_reports_missing_parquet(tmp_path):

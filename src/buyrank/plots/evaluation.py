@@ -1,7 +1,12 @@
 """Model evaluation plots."""
 def plot_recall_comparison(metrics):
     import plotly.express as px
-    data = metrics.rename_axis("candidate").reset_index().melt(id_vars="candidate", var_name="metric", value_name="recall")
+    if {"algorithm", "objective", "label", "metric", "value"}.issubset(metrics.columns):
+        data = metrics.loc[metrics["metric"].str.startswith("recall_")].copy()
+        data["candidate"] = data["algorithm"] + "/" + data["objective"] + "/" + data["label"]
+        data = data.rename(columns={"value": "recall"})
+    else:
+        data = metrics.rename_axis("candidate").reset_index().melt(id_vars="candidate", var_name="metric", value_name="recall")
     return px.bar(data, x="candidate", y="recall", color="metric", barmode="group")
 
 def plot_feature_importance(ranker):

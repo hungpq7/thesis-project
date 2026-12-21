@@ -9,7 +9,11 @@ Copy the following cells into your Colab notebook.
 ### Setup
 
 ```python
-%pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git"
+# Latest code on main
+%pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@main"
+
+# Or pin a published release tag such as v0.2.0 once available
+# %pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@v0.2.0"
 ```
 
 ```python
@@ -40,7 +44,7 @@ For this project, enter `ThesisProject` at the prompt. Place the raw Parquet fil
 exp.prepare_data()
 ```
 
-This writes `df_train.parquet`, `df_valid.parquet`, `df_test.parquet`, and `feature_cats.json` to `preprocessed/<product>/` under `project_root`. The default observation window covers the 28 days before each cutoff, including the first day and excluding the cutoff itself. `ft_cat_<product>_buy_count` counts purchases in the target category during this window. Rebuild Parquet from earlier versions and rerun tuning and refit for the updated feature set.
+This writes `df_train.parquet`, `df_valid.parquet`, `df_test.parquet`, `feature_cats.json`, and `split_summary.csv` to `preprocessed/<product>/` under `project_root`. The default observation window covers the 28 days before each cutoff, including the first day and excluding the cutoff itself. `ft_cat_<product>_buy_count` counts purchases in the target category during this window. Rebuild Parquet from earlier versions and rerun tuning and refit for the updated feature set.
 
 ### Tune and save parameters
 
@@ -72,7 +76,11 @@ Batch mode reads candidate keys from `model/best_params.csv`. Use `"all"` to ref
 
 Reuse the same candidate after setup in a new session to load the same bundle. `refit('valid')` fits on train and `refit('test')` fits on validation. Rankers are saved under `model/<product>/<ALGORITHM>/<OBJECTIVE>/<label>/<split>/ranker.joblib`. In later sessions, call `evaluate()` directly with the same candidate. If a ranker is missing or stale, run `refit()` for that split again. Only load Joblib artifacts you trust. Recall always uses `lb_binary`. An explicit `label` chooses the fitting target. Logistic requires binary labels. MSE and Poisson accept either binary or count labels. If omitted, Logistic uses binary and MSE and Poisson use count.
 
-Filtered runs save Recall reports under `model/<product>/runs/<algorithm>-<objective>[-<label>]/` relative to `project_root`. An unfiltered run uses `model/<product>/`.
+Evaluation writes `valid_metrics.csv` and `test_metrics.csv` in long format: `product,label,objective,algorithm,phase,metric,value`. Every candidate records `tp_05/10/20`, `recall_05/10/20`, and `precision_05/10/20` using buyer labels. Binary-fit candidates also report `roc_auc` and `average_precision`. Count-fit candidates report `r2` and `rmse`. The split summary contains the shared denominators `n_positive` and `n_selected_05/10/20`. Loading existing Parquet creates the summary if it is missing.
+
+Use `exp.evaluate(candidate="new")` to generate metric files from existing compatible rankers. Older Recall-only CSVs do not count as completed metric reports.
+
+Filtered runs save metric reports under `model/<product>/runs/<algorithm>-<objective>[-<label>]/` relative to `project_root`. An unfiltered run uses `model/<product>/`.
 
 Each Linear configuration uses 15 trials: 5 startup trials and 10 TPE trials. Each LightGBM configuration uses 30 trials, including 10 startup trials. Tuning uses validation Recall@20%. The default six affinity periods use target windows ending before the training cutoff.
 
