@@ -2,6 +2,8 @@
 from pathlib import Path
 import json
 import pandas as pd
+import numpy as np
+from scipy.sparse import csc_matrix, save_npz
 
 TOP_K_PERCENTAGES = (5, 10, 20)
 
@@ -23,17 +25,63 @@ def save_split_summary(directory, dataset):
     pd.DataFrame(rows).to_csv(directory / "split_summary.csv", index=False)
 
 
+def _to_csr(frame, columns):
+    """Build sparse features column by column without a full dense temporary."""
+    n_rows = len(frame)
+    counts = [np.count_nonzero(frame[col].to_numpy()) for col in columns]
+    nnz = sum(counts)
+    index_dtype = np.int32 if max(n_rows, len(columns), nnz) <= np.iinfo(np.int32).max else np.int64
+    indptr = np.empty(len(columns) + 1, dtype=index_dtype)
+    indptr[0] = 0
+    np.cumsum(counts, out=indptr[1:])
+    indices = np.empty(nnz, dtype=index_dtype)
+    data = np.empty(nnz, dtype=np.float64)
+    for j, col in enumerate(columns):
+        values = frame[col].to_numpy()
+        rows = np.flatnonzero(values)
+        start, end = indptr[j:j + 2]
+        indices[start:end] = rows
+        data[start:end] = values[rows]
+    return csc_matrix((data, indices, indptr), shape=(n_rows, len(columns))).tocsr()
+
+
+
+def tabular_path(directory, split):
+    directory = Path(directory)
+    current = directory / "tabular" / f"df_{split}.parquet"
+    legacy = directory / f"df_{split}.parquet"
+    return current if current.exists() or not legacy.exists() else legacy
+
+
 def save_dataset(directory, dataset, feature_cats):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
+    tabular = directory / "tabular"
+    model_input = directory / "model_input"
+    tabular.mkdir(exist_ok=True)
+    model_input.mkdir(exist_ok=True)
+    features = [col for col in dataset["train"] if col.startswith("ft_")]
     for name, df in dataset.items():
-        df.to_parquet(directory / f"df_{name}.parquet")
+        if [col for col in df if col.startswith("ft_")] != features:
+            raise ValueError(f"Inconsistent feature columns in {name}")
+        df.to_parquet(tabular / f"df_{name}.parquet")
+        save_npz(model_input / f"X_{name}.npz", _to_csr(df, features))
+        client_id = df.index.to_numpy()
+        if client_id.dtype.kind == "O":
+            client_id = client_id.astype(str)
+        np.savez_compressed(
+            model_input / f"y_{name}.npz",
+            client_id=client_id,
+            lb_binary=df["lb_binary"].to_numpy(),
+            lb_count=df["lb_count"].to_numpy(),
+        )
+    (directory / "feature_names.json").write_text(json.dumps(features))
     (directory / "feature_cats.json").write_text(json.dumps([int(c) for c in feature_cats]))
     save_split_summary(directory, dataset)
 
 def load_dataset(directory):
     directory = Path(directory)
-    split_paths = {name: directory / f"df_{name}.parquet" for name in ("train", "valid", "test")}
+    split_paths = {name: tabular_path(directory, name) for name in ("train", "valid", "test")}
     missing = [str(path) for path in split_paths.values() if not path.is_file()]
     if missing:
         raise FileNotFoundError(

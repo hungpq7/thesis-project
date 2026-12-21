@@ -109,4 +109,4 @@ def test_run_reports_missing_parquet(tmp_path):
         exp.run(algorithm="linear", objective="mse")
     assert "exp.prepare_data()" in str(exc.value)
     for split in ("train", "valid", "test"):
-        assert str(exp.processed_dir / f"df_{split}.parquet") in str(exc.value)
+        assert str(exp.processed_dir / "tabular" / f"df_{split}.parquet") in str(exc.value)

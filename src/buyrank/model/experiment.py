@@ -3,7 +3,7 @@ from pathlib import Path
 import json
 import pandas as pd
 from ..data.loading import connect
-from ..data.storage import save_dataset, load_dataset
+from ..data.storage import save_dataset, load_dataset, tabular_path
 from ..data.affinity import select_feature_categories
 from ..data.features import build_splits
 from .ranker import PurchaseRanker
@@ -49,7 +49,7 @@ class Experiment:
 
     def _record_data_versions(self):
         self._data_versions = {
-            split: (self.processed_dir / f"df_{split}.parquet").stat().st_mtime_ns
+            split: tabular_path(self.processed_dir, split).stat().st_mtime_ns
             for split in self.dataset
         }
 

@@ -1,6 +1,6 @@
 # @title `PurchaseRanker`
 import numpy as np
-from scipy.sparse import csc_matrix
+from ..data.storage import _to_csr
 import lightgbm as lgb
 import joblib
 from pathlib import Path
@@ -12,26 +12,6 @@ from sklearn.linear_model import LogisticRegression, Ridge, PoissonRegressor
 def _copy_linear_features(features):
     """Support loading rankers saved with the previous copy-features step."""
     return features.to_numpy(dtype=np.float64, copy=True)
-
-
-def _to_csr(frame, columns):
-    """Build sparse features column by column without a full dense temporary."""
-    n_rows = len(frame)
-    counts = [np.count_nonzero(frame[col].to_numpy()) for col in columns]
-    nnz = sum(counts)
-    index_dtype = np.int32 if max(n_rows, len(columns), nnz) <= np.iinfo(np.int32).max else np.int64
-    indptr = np.empty(len(columns) + 1, dtype=index_dtype)
-    indptr[0] = 0
-    np.cumsum(counts, out=indptr[1:])
-    indices = np.empty(nnz, dtype=index_dtype)
-    data = np.empty(nnz, dtype=np.float64)
-    for j, col in enumerate(columns):
-        values = frame[col].to_numpy()
-        rows = np.flatnonzero(values)
-        start, end = indptr[j:j + 2]
-        indices[start:end] = rows
-        data[start:end] = values[rows]
-    return csc_matrix((data, indices, indptr), shape=(n_rows, len(columns))).tocsr()
 
 
 class PurchaseRanker:

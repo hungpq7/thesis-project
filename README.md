@@ -44,7 +44,7 @@ For this project, enter `ThesisProject` at the prompt. Place the raw Parquet fil
 exp.prepare_data()
 ```
 
-This writes `df_train.parquet`, `df_valid.parquet`, `df_test.parquet`, `feature_cats.json`, and `split_summary.csv` to `preprocessed/<product>/` under `project_root`. The default observation window covers the 28 days before each cutoff, including the first day and excluding the cutoff itself. `ft_cat_<product>_buy_count` counts purchases in the target category during this window. Rebuild Parquet from earlier versions and rerun tuning and refit for the updated feature set.
+This writes `tabular/df_{train,valid,test}.parquet`, `model_input/X_{train,valid,test}.npz` (CSR), `model_input/y_{train,valid,test}.npz` (client IDs and both labels), and shared `feature_names.json`, `feature_cats.json`, and `split_summary.csv` under `preprocessed/<product>/`. Rows and feature order match across formats. Existing flat Parquet layouts remain readable. Training still loads Parquet in this version; direct NPZ loading is a separate change. The default observation window covers the 28 days before each cutoff, including the first day and excluding the cutoff itself. `ft_cat_<product>_buy_count` counts purchases in the target category during this window. Rebuild Parquet from earlier versions and rerun tuning and refit for the updated feature set.
 
 ### Tune and save parameters
 
