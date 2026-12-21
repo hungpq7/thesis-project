@@ -74,7 +74,7 @@ Reuse the same candidate after setup in a new session to load the same bundle. `
 
 Filtered runs save Recall reports under `model/<product>/runs/<algorithm>-<objective>[-<label>]/` relative to `project_root`. An unfiltered run uses `model/<product>/`.
 
-Each Linear configuration uses 10 trials, including 5 TPE startup trials. Each LightGBM configuration uses 30 trials, including 10 startup trials. Tuning uses validation Recall@20%. The default six affinity periods use target windows ending before the training cutoff.
+Each Linear configuration uses 15 trials: 5 startup trials and 10 TPE trials. Each LightGBM configuration uses 30 trials, including 10 startup trials. Tuning uses validation Recall@20%. The default six affinity periods use target windows ending before the training cutoff.
 
 ## Development
 ```bash
