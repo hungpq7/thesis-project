@@ -19,7 +19,7 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
             fitted_labels.append(y.tolist())
 
         def predict(self, x):
-            return x["ft_a"].to_numpy()
+            return x[:, 0].toarray().ravel()
 
     monkeypatch.setattr(PurchaseRanker, "_build_linear", lambda self, params: Estimator())
     saved_models = {}

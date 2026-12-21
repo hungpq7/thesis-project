@@ -1,5 +1,6 @@
 # @title `PurchaseRanker`
 import numpy as np
+from scipy.sparse import csc_matrix
 import lightgbm as lgb
 import joblib
 from pathlib import Path
@@ -11,6 +12,26 @@ from sklearn.linear_model import LogisticRegression, Ridge, PoissonRegressor
 def _copy_linear_features(features):
     """Support loading rankers saved with the previous copy-features step."""
     return features.to_numpy(dtype=np.float64, copy=True)
+
+
+def _to_csr(frame, columns):
+    """Build sparse features column by column without a full dense temporary."""
+    n_rows = len(frame)
+    counts = [np.count_nonzero(frame[col].to_numpy()) for col in columns]
+    nnz = sum(counts)
+    index_dtype = np.int32 if max(n_rows, len(columns), nnz) <= np.iinfo(np.int32).max else np.int64
+    indptr = np.empty(len(columns) + 1, dtype=index_dtype)
+    indptr[0] = 0
+    np.cumsum(counts, out=indptr[1:])
+    indices = np.empty(nnz, dtype=index_dtype)
+    data = np.empty(nnz, dtype=np.float64)
+    for j, col in enumerate(columns):
+        values = frame[col].to_numpy()
+        rows = np.flatnonzero(values)
+        start, end = indptr[j:j + 2]
+        indices[start:end] = rows
+        data[start:end] = values[rows]
+    return csc_matrix((data, indices, indptr), shape=(n_rows, len(columns))).tocsr()
 
 
 class PurchaseRanker:
@@ -70,7 +91,7 @@ class PurchaseRanker:
             estimator = PoissonRegressor(**model_params)
 
         return Pipeline([
-            ("scaler", StandardScaler()),
+            ("scaler", StandardScaler(with_mean=False)),
             ("estimator", estimator),
         ])
 
@@ -83,7 +104,7 @@ class PurchaseRanker:
         if "objective" in model_params:
             raise ValueError("Set objective through PurchaseRanker.__init__")
 
-        X = df_train[self.ft_cols]
+        X = _to_csr(df_train, self.ft_cols)
         if label is None:
             label = "binary" if self.objective == "CLASSIFICATION" else "count"
         if label not in ("binary", "count"):
@@ -118,6 +139,7 @@ class PurchaseRanker:
             model.fit(X, y, estimator__sample_weight=sample_weight)
 
         self.model_ = model
+        self.feature_format_ = 'csr'
         self.params_ = dict(params or {})
         self.pos_weight_ = pos_weight
         return self
@@ -126,7 +148,8 @@ class PurchaseRanker:
         if self.model_ is None:
             raise RuntimeError("Call fit() before predict()")
 
-        X = df_pred[self.ft_cols]
+        X = (_to_csr(df_pred, self.ft_cols) if getattr(self, 'feature_format_', None) == 'csr'
+             else df_pred[self.ft_cols])
         if self.objective == "CLASSIFICATION":
             return self.model_.predict_proba(X)[:, 1]
         return self.model_.predict(X)

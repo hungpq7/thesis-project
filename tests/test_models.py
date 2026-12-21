@@ -1,7 +1,11 @@
 import numpy as np
 import pandas as pd
 import pytest
-from buyrank.model.ranker import PurchaseRanker
+from scipy.sparse import isspmatrix_csr
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import Ridge
+from buyrank.model.ranker import PurchaseRanker, _to_csr
 
 @pytest.mark.parametrize("algorithm", ["LINEAR", "LIGHTGBM"])
 @pytest.mark.parametrize("objective", ["CLASSIFICATION", "REGRESSION", "POISSON"])
@@ -23,6 +27,7 @@ def test_linear_scaler_preserves_input_and_reuses_fit_statistics(tmp_path):
     ranker = PurchaseRanker("REGRESSION", "LINEAR", ["ft_a"]).fit(frame)
     scaler = ranker.model_.named_steps["scaler"]
     assert scaler.copy is True
+    assert scaler.with_mean is False
     assert "copy_features" not in ranker.model_.named_steps
     assert "imputer" not in ranker.model_.named_steps
     np.testing.assert_allclose(scaler.mean_, [3])
@@ -32,8 +37,27 @@ def test_linear_scaler_preserves_input_and_reuses_fit_statistics(tmp_path):
     prediction_before = prediction_frame.copy()
     reloaded = PurchaseRanker.load(ranker.save(tmp_path / "linear.joblib"))
     expected = ranker.model_.named_steps["estimator"].predict(
-        (prediction_frame[["ft_a"]].to_numpy() - 3) / np.sqrt(5)
+        prediction_frame[["ft_a"]].to_numpy() / np.sqrt(5)
     )
     np.testing.assert_allclose(reloaded.predict(prediction_frame), expected)
     pd.testing.assert_frame_equal(prediction_frame, prediction_before)
     pd.testing.assert_frame_equal(frame, original)
+
+
+def test_csr_conversion_preserves_order_and_values():
+    frame = pd.DataFrame({"ft_a": [0, 2, 0], "ft_b": [3, 0, 4]})
+    matrix = _to_csr(frame, ["ft_b", "ft_a"])
+    assert isspmatrix_csr(matrix)
+    assert matrix.dtype == np.float64
+    assert matrix.nnz == 3
+    np.testing.assert_array_equal(matrix.toarray(), frame[["ft_b", "ft_a"]].to_numpy())
+
+
+def test_legacy_dense_ranker_prediction(tmp_path):
+    frame = pd.DataFrame({"ft_a": [0, 2, 4], "lb_count": [0, 1, 2]})
+    ranker = PurchaseRanker("REGRESSION", "LINEAR", ["ft_a"])
+    ranker.model_ = Pipeline([("scaler", StandardScaler()), ("estimator", Ridge())])
+    ranker.model_.fit(frame[["ft_a"]], frame["lb_count"])
+    expected = ranker.model_.predict(frame[["ft_a"]])
+    reloaded = PurchaseRanker.load(ranker.save(tmp_path / "legacy.joblib"))
+    np.testing.assert_allclose(reloaded.predict(frame), expected)

@@ -84,6 +84,10 @@ Filtered runs save metric reports under `model/<product>/runs/<algorithm>-<objec
 
 Each Linear configuration uses 15 trials: 5 startup trials and 10 TPE trials. Each LightGBM configuration uses 30 trials, including 10 startup trials. Tuning uses validation Recall@20%. The default six affinity periods use target windows ending before the training cutoff.
 
+## Model feature representation
+
+New rankers convert feature columns to float64 SciPy CSR matrices for both LightGBM and Linear, during fit and prediction. Conversion works column by column without materializing a full dense feature matrix. Prepared Parquet files and public DataFrame APIs are unchanged. Linear uses `StandardScaler(with_mean=False)` to preserve sparsity; scaling still runs per trial. Previously saved dense rankers retain their original prediction path. Re-tune and refit to use the new representation. Numerical results can differ due to solver and scaling changes.
+
 ## Development
 ```bash
 uv sync --extra viz
