@@ -160,8 +160,44 @@ class Experiment:
         _, label, objective, algorithm = key
         return self.model_dir / algorithm.upper() / OBJECTIVES[objective] / label / split / "ranker.joblib"
 
-    def refit(self, split="test", *, algorithm=None, objective=None, label=None):
-        """Fit rankers for a split using tuned parameters, then save them."""
+    def _run_batch(self, method, candidate, split, algorithm, objective, label):
+        if candidate not in ("all", "new"):
+            raise ValueError("candidate must be 'all' or 'new'")
+        if any(value is not None for value in (split, algorithm, objective, label)):
+            raise ValueError("Batch candidate mode runs both splits and takes no individual filters")
+
+        results = {}
+        for key in sorted(load_params(self.params_path)):
+            if key[0] != int(self.config.product):
+                continue
+            _, fit_label, fit_objective, fit_algorithm = key
+            filters = dict(algorithm=fit_algorithm, objective=fit_objective, label=fit_label)
+            _, report_dir, _ = self._tuning_candidates(**filters)
+            phases = ("valid", "test")
+            missing_models = {phase for phase in phases if not self._evaluation_model_path(key, phase).is_file()}
+            report_paths = {phase: report_dir / f"{phase}_recall.csv" for phase in phases}
+            missing_reports = any(not path.is_file() for path in report_paths.values())
+            if candidate == "new" and not (missing_models or missing_reports):
+                continue
+
+            results[key] = {}
+            for phase in phases:
+                if method == "refit":
+                    if candidate == "new" and phase not in missing_models:
+                        continue
+                    # A report from a previous ranker must be regenerated.
+                    results[key][phase] = self.refit(phase, **filters)[key]
+                    report_paths[phase].unlink(missing_ok=True)
+                else:
+                    results[key][phase] = self.evaluate(phase, **filters)
+        return results
+
+    def refit(self, split=None, *, algorithm=None, objective=None, label=None, candidate=None):
+        """Fit and save rankers for one split or a batch of tuned candidates."""
+        if candidate is not None:
+            return self._run_batch("refit", candidate, split, algorithm, objective, label)
+        if split is None:
+            split = "test"
         configurations, _, saved_params, fit_split, fit_version, features = self._evaluation_context(
             split, algorithm, objective, label
         )
@@ -176,8 +212,12 @@ class Experiment:
             paths[key] = model_path
         return paths
 
-    def evaluate(self, split="test", *, algorithm=None, objective=None, label=None):
-        """Load saved rankers and calculate binary Recall on one split."""
+    def evaluate(self, split=None, *, algorithm=None, objective=None, label=None, candidate=None):
+        """Score one split or both splits for a batch of tuned candidates."""
+        if candidate is not None:
+            return self._run_batch("evaluate", candidate, split, algorithm, objective, label)
+        if split is None:
+            split = "test"
         configurations, report_dir, saved_params, _, fit_version, features = self._evaluation_context(
             split, algorithm, objective, label
         )

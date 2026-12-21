@@ -61,6 +61,15 @@ display(exp.evaluate("valid", **candidate))
 display(exp.evaluate("test", **candidate))
 ```
 
+To process both phases for the current product, use:
+
+```python
+exp.refit(candidate="new")
+results = exp.evaluate(candidate="new")
+```
+
+Batch mode reads candidate keys from `model/best_params.csv`. Use `"all"` to refit or score every tuned candidate. Use `"new"` to select candidates missing any of the two rankers or two Recall reports. In `"new"` mode, refit builds missing rankers and evaluation scores both phases for selected candidates. Batch refit clears the corresponding per-candidate report when it rebuilds a ranker. Batch results are keyed by candidate and phase. Run refit before evaluation when models are missing.
+
 Reuse the same candidate after setup in a new session to load the same bundle. `refit('valid')` fits on train and `refit('test')` fits on validation. Rankers are saved under `model/<product>/<ALGORITHM>/<OBJECTIVE>/<label>/<split>/ranker.joblib`. In later sessions, call `evaluate()` directly with the same candidate. If a ranker is missing or stale, run `refit()` for that split again. Only load Joblib artifacts you trust. Recall always uses `lb_binary`. An explicit `label` chooses the fitting target. Logistic requires binary labels. MSE and Poisson accept either binary or count labels. If omitted, Logistic uses binary and MSE and Poisson use count.
 
 Filtered runs save Recall reports under `model/<product>/runs/<algorithm>-<objective>[-<label>]/` relative to `project_root`. An unfiltered run uses `model/<product>/`.
