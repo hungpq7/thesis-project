@@ -31,15 +31,18 @@ class Experiment:
         self.models = {}
 
     def prepare_data(self):
+        """Prepare and save artifacts without returning or caching the dataset."""
+        self.dataset = {}
+        self._data_versions = {}
         con = connect(self.raw_dir)
         try:
             self.feature_cats = select_feature_categories(con, self.config)
-            self.dataset = build_splits(con, self.config, self.feature_cats)
-            save_dataset(self.processed_dir, self.dataset, self.feature_cats)
-            self._record_data_versions()
+            dataset = build_splits(con, self.config, self.feature_cats)
+            save_dataset(self.processed_dir, dataset, self.feature_cats)
         finally:
             con.close()
-        return self.dataset
+        self.dataset = {}
+        self._data_versions = {}
 
     def load_data(self):
         """Reload the prepared splits from disk into the dataset cache."""
