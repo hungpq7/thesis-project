@@ -36,9 +36,24 @@ def tune_ranker(df_train, df_valid, objective, algorithm, n_trials, random_state
         ranker = PurchaseRanker(objective=objective, algorithm=algorithm, ft_cols=features)
         ranker.fit(df_train, params, label=label)
         return float(recall_at_k(df_valid[binary_col], ranker.predict(df_valid), top_k=0.2))
+    def log_progress(study, trial):
+        number = trial.number + 1
+        if number % 5 == 0:
+            best = study.best_trial
+            print(
+                f"Trial {number}/{n_trials} | current={trial.value:.6f} | "
+                f"best={best.value:.6f} (trial {best.number + 1})",
+                flush=True,
+            )
+
     sampler = optuna.samplers.TPESampler(seed=random_state, n_startup_trials=n_startup_trials)
-    study = optuna.create_study(direction="maximize", sampler=sampler)
-    started = perf_counter()
-    study.optimize(objective_fn, n_trials=n_trials)
-    study.set_user_attr("seconds", perf_counter() - started)
+    verbosity = optuna.logging.get_verbosity()
+    optuna.logging.set_verbosity(max(verbosity, optuna.logging.WARNING))
+    try:
+        study = optuna.create_study(direction="maximize", sampler=sampler)
+        started = perf_counter()
+        study.optimize(objective_fn, n_trials=n_trials, callbacks=[log_progress])
+        study.set_user_attr("seconds", perf_counter() - started)
+    finally:
+        optuna.logging.set_verbosity(verbosity)
     return suggest_params(optuna.trial.FixedTrial(study.best_params), algorithm), study
