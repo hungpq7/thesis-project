@@ -21,7 +21,7 @@ def register_tables(con, raw_data_dir):
                     trim(regexp_replace(CAST({col} AS VARCHAR), '^\\[|\\]$', '', 'g')),
                     '\\s+'
                 ),
-                x -> CAST(x AS INTEGER)
+                lambda x: CAST(x AS INTEGER)
             )
         """
     
