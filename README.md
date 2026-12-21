@@ -28,16 +28,18 @@ Choose one branch.
 **main**
 
 ```python
-%pip install --force-reinstall "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@main"
+%pip uninstall -y buyrank
+%pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@main"
 ```
 
 **develop**
 
 ```python
-%pip install --force-reinstall "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@develop"
+%pip uninstall -y buyrank
+%pip install "buyrank[viz] @ git+https://github.com/hungpq7/thesis-project.git@develop"
 ```
 
-This also reinstalls dependencies. Restart the Colab session after updating.
+Only buyrank is reinstalled; missing or incompatible dependencies are resolved. Restart the Colab session after updating.
 
 ### 3. Setup
 
