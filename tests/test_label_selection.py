@@ -69,7 +69,7 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         assert not exp.dataset
         assert list(best_params) == [(258, label, "mse", "linear")]
         assert fitted_labels == [expected]
-        assert not list(tmp_path.glob(f"model/258/LINEAR/REGRESSION/{label}/**/*.joblib"))
+        assert not list(exp.model_dir.glob(f"linear_{label}_mse_*.joblib"))
         assert score_labels == [[0, 1, 1]]
         evaluator = Experiment(exp.config, tmp_path)
         monkeypatch.setattr(evaluator, "load_data", load_data)
@@ -101,7 +101,7 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         assert fitted_labels[-2:] == [expected_test_fit] * 2
         assert len(fitted_labels) == 4
         assert load_calls == [("valid",), ("test",)]
-        assert (tmp_path / f"model/258/runs/linear-mse-{label}/test_metrics.csv").is_file()
+        assert fresh.metrics_path.is_file()
 
     with pytest.raises(ValueError, match="Logistic"):
         exp.run(algorithm="linear", objective="logistic", label="count")
@@ -124,7 +124,7 @@ def test_run_reports_missing_model_inputs(tmp_path):
     assert "feature_names.json" in str(exc.value)
     for split in ("train", "valid"):
         for prefix in ("X", "y"):
-            assert str(exp.processed_dir / "model_input" / f"{prefix}_{split}.npz") in str(exc.value)
+            assert str(exp.processed_dir / f"{prefix}_{split}.npz") in str(exc.value)
     assert "X_test.npz" not in str(exc.value)
 
 
@@ -136,7 +136,7 @@ def test_run_reuses_npz_matrices_across_algorithms_and_trials(tmp_path, monkeypa
                        "lb_binary": [0, 1, 1], "lb_count": [0, 3, 7]})
     exp = Experiment(ExperimentConfig(n_trials_linear=2, n_trials_lightgbm=2), tmp_path)
     save_dataset(exp.processed_dir, {"train": df, "valid": df}, [])
-    for path in (exp.processed_dir / "tabular").glob("*.parquet"):
+    for path in (exp.processed_dir).glob("*.parquet"):
         path.unlink()
 
     def no_conversion(*args, **kwargs):

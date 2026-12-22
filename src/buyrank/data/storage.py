@@ -48,26 +48,29 @@ def _to_csr(frame, columns):
 
 def tabular_path(directory, split):
     directory = Path(directory)
-    current = directory / "tabular" / f"df_{split}.parquet"
-    legacy = directory / f"df_{split}.parquet"
+    current = directory / f"df_{split}.parquet"
+    legacy = directory / "tabular" / f"df_{split}.parquet"
+    return current if current.exists() or not legacy.exists() else legacy
+
+
+def model_input_path(directory, prefix, split):
+    directory = Path(directory)
+    current = directory / f"{prefix}_{split}.npz"
+    legacy = directory / "model_input" / f"{prefix}_{split}.npz"
     return current if current.exists() or not legacy.exists() else legacy
 
 
 def save_dataset(directory, dataset, feature_cats):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    tabular = directory / "tabular"
-    model_input = directory / "model_input"
-    tabular.mkdir(exist_ok=True)
-    model_input.mkdir(exist_ok=True)
     features = [col for col in dataset["train"] if col.startswith("ft_")]
     for name, df in dataset.items():
         if [col for col in df if col.startswith("ft_")] != features:
             raise ValueError(f"Inconsistent feature columns in {name}")
-        df.to_parquet(tabular / f"df_{name}.parquet")
-        save_npz(model_input / f"X_{name}.npz", _to_csr(df, features))
+        df.to_parquet(directory / f"df_{name}.parquet")
+        save_npz(directory / f"X_{name}.npz", _to_csr(df, features))
         np.savez_compressed(
-            model_input / f"y_{name}.npz",
+            directory / f"y_{name}.npz",
             lb_binary=df["lb_binary"].to_numpy(),
             lb_count=df["lb_count"].to_numpy(),
         )
@@ -77,7 +80,7 @@ def save_dataset(directory, dataset, feature_cats):
 
 def model_input_version(directory, split):
     """Track the actual CSR feature and label files used for fitting."""
-    paths = [Path(directory) / "model_input" / f"{prefix}_{split}.npz"
+    paths = [model_input_path(directory, prefix, split)
              for prefix in ("X", "y")]
     if any(not path.is_file() for path in paths):
         raise FileNotFoundError("Missing fitted NPZ inputs. Run exp.prepare_data() first.")
@@ -87,10 +90,9 @@ def model_input_version(directory, split):
 def load_model_inputs(directory, splits=("train", "valid")):
     """Load only requested sparse features and fitting/scoring labels."""
     directory = Path(directory)
-    model_input = directory / "model_input"
     features_path = directory / "feature_names.json"
     paths = [features_path] + [
-        model_input / f"{prefix}_{split}.npz"
+        model_input_path(directory, prefix, split)
         for split in splits for prefix in ("X", "y")
     ]
     missing = [str(path) for path in paths if not path.is_file()]
@@ -104,10 +106,10 @@ def load_model_inputs(directory, splits=("train", "valid")):
         raise ValueError("feature_names.json must contain nonempty, unique feature names")
     inputs = {}
     for split in splits:
-        X = load_npz(model_input / f"X_{split}.npz")
+        X = load_npz(model_input_path(directory, "X", split))
         if not isspmatrix_csr(X) or X.shape[1] != len(features):
             raise ValueError(f"Invalid CSR feature matrix for {split}")
-        with np.load(model_input / f"y_{split}.npz", allow_pickle=False) as archive:
+        with np.load(model_input_path(directory, "y", split), allow_pickle=False) as archive:
             labels = {name: archive[name] for name in ("lb_binary", "lb_count")}
         if any(y.shape != (X.shape[0],) for y in labels.values()):
             raise ValueError(f"Feature/label row mismatch for {split}")

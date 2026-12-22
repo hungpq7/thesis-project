@@ -1,6 +1,5 @@
 """Run the thesis protocol: tune on train/validation, refit on validation, test."""
 from pathlib import Path
-import json
 import pandas as pd
 import numpy as np
 from ..data.loading import connect
@@ -12,6 +11,8 @@ from .tuning import tune_ranker_csr
 from .metrics import evaluate_predictions
 from .bootstrap import paired_bootstrap_recall
 from .params import load_params, save_params
+from .reports import METRIC_FIELDS, read_metrics, upsert_metrics, complete_report_keys, invalidate_metrics
+from .artifacts import migrate_product_artifacts
 
 
 OBJECTIVES = {"logistic": "CLASSIFICATION", "mse": "REGRESSION", "poisson": "POISSON"}
@@ -21,16 +22,22 @@ class Experiment:
         self.config = config
         self.root_dir = Path(root_dir)
         self.raw_dir = self.root_dir / "raw_data"
-        self.processed_dir = self.root_dir / "preprocessed" / str(config.product)
-        self.model_dir = self.root_dir / "model" / str(config.product)
-        self.params_path = self.model_dir.parent / "best_params.csv"
-        self.report_dir = self.model_dir
+        self.product_dir = self.root_dir / str(config.product)
+        self.processed_dir = self.product_dir / "splits"
+        self.model_dir = self.product_dir / "models"
+        self.params_path = self.model_dir / "best_params.csv"
+        self.report_dir = self.product_dir / "evaluation"
+        self.metrics_path = self.report_dir / "metrics.csv"
         self.candidate = (None, None, None)
         self.dataset = {}
         self._data_versions = {}
         self.best_params = {}
         self.studies = {}
         self.models = {}
+
+    def migrate_artifacts(self):
+        """Copy artifacts from the previous layout without modifying the originals."""
+        return migrate_product_artifacts(self.root_dir, int(self.config.product))
 
     def prepare_data(self):
         """Prepare and save artifacts without returning or caching the dataset."""
@@ -87,14 +94,7 @@ class Experiment:
             for selected in selected_objectives
             if label != "count" or selected != "logistic"
         ]
-        report_dir = self.model_dir
-        if algorithm is not None or objective is not None or label is not None:
-            algorithm_name = algorithm.lower() if algorithm is not None else "all"
-            run_name = f"{algorithm_name}-{objective or 'all'}"
-            if label is not None:
-                run_name += f"-{label}"
-            report_dir = self.model_dir / "runs" / run_name
-        return configurations, report_dir, budgets
+        return configurations, self.report_dir, budgets
 
     def tune(self, *, algorithm=None, objective=None, label=None):
         """Tune selected configurations, using all options for each omitted filter."""
@@ -148,8 +148,7 @@ class Experiment:
                 scaler, X_train, _ = scale_linear_inputs(X_train, copy=False)
             ranker = PurchaseRanker(OBJECTIVES[objective], algorithm.upper(), features)
             ranker.fit_csr(X_train, y_train, params, label=label, fitted_scaler=scaler)
-            model_dir = self.model_dir / algorithm.upper() / OBJECTIVES[objective] / label
-            ranker.save(model_dir / "ranker.joblib")
+            ranker.save(self._evaluation_model_path(key, "train"))
             self.models[key] = ranker
         return self.models
 
@@ -162,15 +161,6 @@ class Experiment:
         configurations, report_dir, _ = self._tuning_candidates(algorithm, objective, label)
         saved_params = load_params(self.params_path)
         missing = [key for key in configurations if key not in saved_params]
-        legacy_path = report_dir / "best_params.json"
-        if missing and legacy_path.is_file():
-            legacy_params = json.loads(legacy_path.read_text())
-            for key in missing:
-                _, _, selected, name = key
-                legacy_key = f"{name.upper()}_{OBJECTIVES[selected]}"
-                if legacy_key in legacy_params:
-                    saved_params[key] = legacy_params[legacy_key]
-            missing = [key for key in missing if key not in saved_params]
         if missing:
             raise FileNotFoundError(
                 f"Missing fitted parameters in {self.params_path} for {missing}. Run exp.run() first."
@@ -179,7 +169,7 @@ class Experiment:
 
     def _evaluation_model_path(self, key, split):
         _, label, objective, algorithm = key
-        return self.model_dir / algorithm.upper() / OBJECTIVES[objective] / label / split / "ranker.joblib"
+        return self.model_dir / f"{algorithm}_{label}_{objective}_{split}.joblib"
 
     def _run_batch(self, method, candidate, split, algorithm, objective, label):
         if candidate not in ("all", "new"):
@@ -190,23 +180,21 @@ class Experiment:
         saved_params = load_params(self.params_path)
         results = {}
         selected = {}
+        complete = complete_report_keys(read_metrics(self.metrics_path))
         for key in sorted(saved_params):
             if key[0] != int(self.config.product):
                 continue
-            _, fit_label, fit_objective, fit_algorithm = key
-            _, report_dir, _ = self._tuning_candidates(fit_algorithm, fit_objective, fit_label)
             phases = ("valid", "test")
             missing_models = {phase for phase in phases if not self._evaluation_model_path(key, phase).is_file()}
-            report_paths = {phase: report_dir / f"{phase}_metrics.csv" for phase in phases}
-            missing_reports = any(not path.is_file() for path in report_paths.values())
+            missing_reports = any((*key, phase) not in complete for phase in phases)
             if candidate == "new" and not (missing_models or missing_reports):
                 continue
             results[key] = {}
-            selected[key] = (report_dir, missing_models)
+            selected[key] = missing_models
 
         # Load one split at a time and reuse it across all selected candidates.
         for phase in ("valid", "test"):
-            keys = [key for key, (_, missing) in selected.items()
+            keys = [key for key, missing in selected.items()
                     if method != "refit" or candidate == "all" or phase in missing]
             if not keys:
                 continue
@@ -214,11 +202,12 @@ class Experiment:
                 paths = self._fit_rankers(phase, keys, saved_params)
                 for key, path in paths.items():
                     results[key][phase] = path
-                    (selected[key][0] / f"{phase}_metrics.csv").unlink(missing_ok=True)
             else:
                 reports = self._score_rankers(phase, keys, saved_params)
+                # Upsert the whole phase once, preserving every other candidate/phase.
+                upsert_metrics(self.metrics_path, [row for rows in reports.values() for row in rows])
                 for key, rows in reports.items():
-                    results[key][phase] = self._write_metrics(rows, selected[key][0], phase)
+                    results[key][phase] = pd.DataFrame(rows, columns=METRIC_FIELDS)
         return results
 
     def _fit_rankers(self, split, configurations, saved_params):
@@ -239,6 +228,7 @@ class Experiment:
             ranker.fit_data_version_ = fit_version
             model_path = self._evaluation_model_path(key, split)
             ranker.save(model_path)
+            invalidate_metrics(self.metrics_path, [(*key, split)])
             paths[key] = model_path
         return paths
 
@@ -301,14 +291,6 @@ class Experiment:
             ]
         return reports
 
-    def _write_metrics(self, rows, report_dir, split):
-        report_dir.mkdir(parents=True, exist_ok=True)
-        results = pd.DataFrame(
-            rows, columns=["product", "label", "objective", "algorithm", "phase", "metric", "value"]
-        )
-        results.to_csv(report_dir / f"{split}_metrics.csv", index=False)
-        return results
-
     def evaluate(self, split=None, *, algorithm=None, objective=None, label=None, candidate=None):
         """Score one split or both splits for a batch of tuned candidates."""
         if candidate is not None:
@@ -317,7 +299,7 @@ class Experiment:
             split = "test"
         configurations, report_dir, saved_params = self._evaluation_context(split, algorithm, objective, label)
         reports = self._score_rankers(split, configurations, saved_params)
-        return self._write_metrics([row for rows in reports.values() for row in rows], report_dir, split)
+        return upsert_metrics(self.metrics_path, [row for rows in reports.values() for row in rows])
 
     def _bootstrap_candidate(self, split, candidate):
         if not isinstance(candidate, dict) or set(candidate) != {"algorithm", "objective", "label"}:
@@ -385,7 +367,7 @@ class Experiment:
         for col, value in reversed(list(metadata.items())):
             results.insert(0, col, value)
 
-        report_dir = self.model_dir / "bootstrap"
+        report_dir = self.report_dir / "bootstrap"
         report_dir.mkdir(parents=True, exist_ok=True)
         name_a = "-".join((split, *key_a[1:]))
         name_b = "-".join((split_b, *key_b[1:]))

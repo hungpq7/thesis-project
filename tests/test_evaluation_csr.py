@@ -53,7 +53,7 @@ def test_evaluate_csr_and_legacy_rankers(tmp_path, monkeypatch, legacy):
     assert not exp.dataset
 
     if legacy in ("none", "lightgbm"):
-        fit_file = exp.processed_dir / "model_input" / "y_train.npz"
+        fit_file = exp.processed_dir / "y_train.npz"
         old = fit_file.stat().st_mtime_ns
         os.utime(fit_file, ns=(old, old + 1_000_000_000))
         with pytest.raises(ValueError, match="stale"):

@@ -17,10 +17,10 @@ def test_save_tabular_and_model_input(tmp_path):
     assert categories == [258]
     for split in dataset:
         pd.testing.assert_frame_equal(loaded[split], frame)
-        X = load_npz(tmp_path / "model_input" / f"X_{split}.npz")
+        X = load_npz(tmp_path / f"X_{split}.npz")
         assert X.format == "csr"
         np.testing.assert_array_equal(X.toarray(), frame[["ft_b", "ft_a"]].to_numpy())
-        with np.load(tmp_path / "model_input" / f"y_{split}.npz") as y:
+        with np.load(tmp_path / f"y_{split}.npz") as y:
             assert set(y.files) == {"lb_binary", "lb_count"}
             for col in ("lb_binary", "lb_count"):
                 np.testing.assert_array_equal(y[col], frame[col])
@@ -28,7 +28,7 @@ def test_save_tabular_and_model_input(tmp_path):
 
     # Older NPZ files may still contain client IDs; the model loader ignores them.
     np.savez_compressed(
-        tmp_path / "model_input" / "y_train.npz",
+        tmp_path / "y_train.npz",
         client_id=frame.index.to_numpy(),
         lb_binary=frame["lb_binary"].to_numpy(),
         lb_count=frame["lb_count"].to_numpy(),

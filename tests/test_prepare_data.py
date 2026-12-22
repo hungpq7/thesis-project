@@ -19,5 +19,5 @@ def test_prepare_data_only_saves(tmp_path, monkeypatch):
     assert exp.prepare_data() is None
     assert exp.dataset == {}
     assert exp._data_versions == {}
-    assert (exp.processed_dir / "model_input" / "X_train.npz").is_file()
-    assert (exp.processed_dir / "tabular" / "df_train.parquet").is_file()
+    assert (exp.processed_dir / "X_train.npz").is_file()
+    assert (exp.processed_dir / "df_train.parquet").is_file()

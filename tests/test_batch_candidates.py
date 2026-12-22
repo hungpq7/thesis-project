@@ -11,7 +11,7 @@ def test_batch_processes_tuned_candidates_and_repairs_incomplete_outputs(tmp_pat
     exp = Experiment(ExperimentConfig(), tmp_path)
     frame = pd.DataFrame({"ft_1": range(10), "lb_binary": [0, 1] * 5, "lb_count": [0, 2] * 5})
     save_dataset(exp.processed_dir, {split: frame for split in ("train", "valid", "test")}, [])
-    for path in (exp.processed_dir / "tabular").glob("*.parquet"):
+    for path in (exp.processed_dir).glob("*.parquet"):
         path.unlink()
     calls = []
     original_load = experiment_module.load_model_inputs
@@ -39,13 +39,20 @@ def test_batch_processes_tuned_candidates_and_repairs_incomplete_outputs(tmp_pat
     assert set(results[key]) == {"valid", "test"}
     assert exp.evaluate(candidate="new") == {}
 
-    report_dir = exp.model_dir / "runs" / "linear-mse-count"
-    (report_dir / "valid_metrics.csv").rename(report_dir / "valid_recall.csv")
+    metrics = pd.read_csv(exp.metrics_path)
+    assert len(metrics) == 44
+    assert not metrics.duplicated(["product", "label", "objective", "algorithm", "phase", "metric"]).any()
+    assert set(metrics.phase) == {"valid", "test"}
+    # A partially completed group is "new" even though the shared CSV exists.
+    incomplete = (metrics.label == "count") & (metrics.phase == "valid") & (metrics.metric == "r2")
+    metrics.loc[~incomplete].to_csv(exp.metrics_path, index=False)
     assert exp.refit(candidate="new") == {key: {}}
     assert set(exp.evaluate(candidate="new")) == {key}
 
     models[key]["test"].unlink()
     assert set(exp.refit(candidate="new")[key]) == {"test"}
-    assert not (report_dir / "test_metrics.csv").exists()
+    remaining = pd.read_csv(exp.metrics_path)
+    assert not ((remaining.label == "count") & (remaining.phase == "test")).any()
+    assert len(remaining) == 33
     assert set(exp.evaluate(candidate="new")[key]) == {"valid", "test"}
     assert exp.evaluate(candidate="new") == {}

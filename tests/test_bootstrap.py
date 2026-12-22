@@ -81,7 +81,7 @@ def test_bootstrap_eval_uses_saved_models_and_matches_temporal_customers(tmp_pat
     assert temporal.n_positive_b.tolist() == [3] * 3
     assert read_columns == [["lb_binary"], ["lb_binary"]]
     assert not exp.dataset
-    assert len(list((exp.model_dir / "bootstrap").glob("*.csv"))) == 2
+    assert len(list((exp.report_dir / "bootstrap").glob("*.csv"))) == 2
 
 
 def test_paired_interval_matches_explicit_resamples():
