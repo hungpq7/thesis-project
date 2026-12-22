@@ -38,3 +38,19 @@ def test_rank_scores_randomizes_all_ties_reproducibly():
     labels = np.arange(len(scores)) % 2
     for k in (.05, .1, .2, .5):
         assert recall_at_k(labels, scores, k) == labels[order[:int(len(scores)*k)]].sum() / labels.sum()
+
+
+def test_custom_seed_shared_by_metrics_and_bootstrap():
+    from buyrank.model.metrics import evaluate_predictions
+    from buyrank.model.bootstrap import paired_bootstrap_recall
+    scores = np.ones(100)
+    labels = np.arange(100) % 2
+    seed = 17
+    order = rank_scores(scores, seed=seed)
+    metrics = evaluate_predictions({"lb_binary": labels}, scores, "binary", random_state=seed)
+    result = paired_bootstrap_recall(labels, scores, labels, scores, n_resamples=10, random_state=seed)
+    for row in result.itertuples():
+        k = row.top_k_percent
+        expected = labels[order[:k]].sum() / labels.sum()
+        assert metrics[f"recall_{k:02d}"] == row.recall_a == expected
+        assert recall_at_k(labels, scores, k / 100, random_state=seed) == expected

@@ -1,6 +1,7 @@
 # @title `PurchaseRanker`
 import numpy as np
 from scipy.sparse import isspmatrix_csr
+from ..config import DEFAULT_RANDOM_STATE
 from ..data.storage import _to_csr
 import lightgbm as lgb
 import joblib
@@ -29,7 +30,7 @@ class PurchaseRanker:
     OBJECTIVES = {"CLASSIFICATION", "REGRESSION", "POISSON"}
     ALGORITHMS = {"LIGHTGBM", "LINEAR"}
 
-    def __init__(self, objective, algorithm, ft_cols, lb_count_col='lb_count', lb_binary_col='lb_binary'):
+    def __init__(self, objective, algorithm, ft_cols, lb_count_col='lb_count', lb_binary_col='lb_binary', *, random_state=DEFAULT_RANDOM_STATE):
         if objective not in self.OBJECTIVES:
             raise ValueError(f"objective must be one of {sorted(self.OBJECTIVES)}")
         if algorithm not in self.ALGORITHMS:
@@ -42,6 +43,7 @@ class PurchaseRanker:
         self.ft_cols = list(ft_cols)
         self.lb_count_col = lb_count_col
         self.lb_binary_col = lb_binary_col
+        self.random_state = random_state
         self.model_ = None
 
     def _build_lightgbm(self, params):
@@ -51,9 +53,10 @@ class PurchaseRanker:
             "POISSON": "poisson",
         }[self.objective]
 
-        model_params = {"random_state": 42, "n_jobs": -1, "verbose": -1}
+        model_params = {"random_state": self.random_state, "n_jobs": -1, "verbose": -1}
         model_params.update(params)
         model_params["objective"] = fixed_objective
+        model_params["random_state"] = self.random_state
 
         if self.objective == "CLASSIFICATION":
             return lgb.LGBMClassifier(**model_params)
@@ -71,10 +74,12 @@ class PurchaseRanker:
         if self.objective == "CLASSIFICATION":
             model_params = {"C": 1.0 / lambda_l2, "solver": "lbfgs", "max_iter": 2000, "tol": 1e-4}
             model_params.update(params)
+            model_params['random_state'] = self.random_state
             estimator = LogisticRegression(**model_params)
         elif self.objective == "REGRESSION":
             model_params = {"alpha": lambda_l2}
             model_params.update(params)
+            model_params['random_state'] = self.random_state
             estimator = Ridge(**model_params)
         else:
             model_params = {"alpha": lambda_l2, "max_iter": 2000, "tol": 1e-6}

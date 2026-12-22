@@ -146,7 +146,7 @@ class Experiment:
             _, label, objective, algorithm = key
             if algorithm == "linear" and scaler is None:
                 scaler, X_train, _ = scale_linear_inputs(X_train, copy=False)
-            ranker = PurchaseRanker(OBJECTIVES[objective], algorithm.upper(), features)
+            ranker = PurchaseRanker(OBJECTIVES[objective], algorithm.upper(), features, random_state=self.config.random_state)
             ranker.fit_csr(X_train, y_train, params, label=label, fitted_scaler=scaler)
             ranker.save(self._evaluation_model_path(key, "train"))
             self.models[key] = ranker
@@ -223,7 +223,7 @@ class Experiment:
             _, fit_label, selected, name = key
             if name == "linear" and scaler is None:
                 scaler, X, _ = scale_linear_inputs(X, copy=False)
-            ranker = PurchaseRanker(OBJECTIVES[selected], name.upper(), features)
+            ranker = PurchaseRanker(OBJECTIVES[selected], name.upper(), features, random_state=self.config.random_state)
             ranker.fit_csr(X, labels, saved_params[key], label=fit_label, fitted_scaler=scaler)
             ranker.fit_data_version_ = fit_version
             model_path = self._evaluation_model_path(key, split)
@@ -284,7 +284,7 @@ class Experiment:
         reports = {}
         for key, labels, predictions in self._ranker_predictions(split, configurations, saved_params):
             product, fit_label, selected, name = key
-            metrics = evaluate_predictions(labels, predictions, fit_label)
+            metrics = evaluate_predictions(labels, predictions, fit_label, random_state=self.config.random_state)
             reports[key] = [
                 (product, fit_label, selected, name, split, metric, value)
                 for metric, value in metrics.items()
@@ -329,8 +329,9 @@ class Experiment:
             candidate_b = candidate_a
         key_a, params_a = self._bootstrap_candidate(split, candidate_a)
         key_b, params_b = self._bootstrap_candidate(split_b, candidate_b)
-        if random_state is None:
-            random_state = self.config.random_state
+        if random_state is not None and random_state != self.config.random_state:
+            raise ValueError("Set random_state in ExperimentConfig to use a different seed")
+        random_state = self.config.random_state
 
         if split == split_b:
             keys = list(dict.fromkeys((key_a, key_b)))

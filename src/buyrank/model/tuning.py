@@ -2,6 +2,7 @@
 from time import perf_counter
 
 import optuna
+from ..config import DEFAULT_RANDOM_STATE
 from ..data.storage import _to_csr
 from .ranker import PurchaseRanker, scale_linear_inputs
 from .metrics import recall_at_k
@@ -26,7 +27,7 @@ def suggest_params(trial, algorithm):
     return params
 
 
-def tune_ranker(df_train, df_valid, objective, algorithm, n_trials, random_state=42, *, n_startup_trials=None, label=None):
+def tune_ranker(df_train, df_valid, objective, algorithm, n_trials, random_state=DEFAULT_RANDOM_STATE, *, n_startup_trials=None, label=None):
     """Compatibility wrapper for callers providing DataFrames."""
     features = [col for col in df_train if col.startswith("ft_")]
     binary_col = "lb_binary" if "lb_binary" in df_valid else "lb_clf"
@@ -39,7 +40,7 @@ def tune_ranker(df_train, df_valid, objective, algorithm, n_trials, random_state
 
 
 def tune_ranker_csr(X_train, y_train, X_valid, y_valid_binary, features,
-                    objective, algorithm, n_trials, random_state=42, *,
+                    objective, algorithm, n_trials, random_state=DEFAULT_RANDOM_STATE, *,
                     n_startup_trials=None, label=None, fitted_scaler=None):
     # Standalone callers can pass raw matrices; preserve their inputs.
     if algorithm == "LINEAR" and fitted_scaler is None:
@@ -49,11 +50,11 @@ def tune_ranker_csr(X_train, y_train, X_valid, y_valid_binary, features,
 
     def objective_fn(trial):
         params = suggest_params(trial, algorithm)
-        ranker = PurchaseRanker(objective=objective, algorithm=algorithm, ft_cols=features)
+        ranker = PurchaseRanker(objective=objective, algorithm=algorithm, ft_cols=features, random_state=random_state)
         ranker.fit_csr(X_train, y_train, params, label=label, fitted_scaler=fitted_scaler)
         predictions = (ranker.predict_scaled_csr(X_valid) if fitted_scaler is not None
                        else ranker.predict_csr(X_valid))
-        return float(recall_at_k(y_valid_binary, predictions, top_k=0.2))
+        return float(recall_at_k(y_valid_binary, predictions, top_k=0.2, random_state=random_state))
     def log_progress(study, trial):
         number = trial.number + 1
         if number % 5 == 0:

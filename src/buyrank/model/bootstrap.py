@@ -2,13 +2,14 @@
 import numpy as np
 import pandas as pd
 
+from ..config import DEFAULT_RANDOM_STATE
 from ..data.storage import TOP_K_PERCENTAGES, top_k_size
 from .metrics import rank_scores
 
 
-def _ranked_positives(labels, scores):
+def _ranked_positives(labels, scores, random_state=DEFAULT_RANDOM_STATE):
     # Keep the same ranking/tie order as evaluate_predictions.
-    order = rank_scores(scores)
+    order = rank_scores(scores, seed=random_state)
     positive_ranks = np.flatnonzero(labels[order])
     return order, positive_ranks
 
@@ -33,7 +34,7 @@ def _weighted_recall(weights, ranking, positive_ranks, cutoffs):
 
 
 def paired_bootstrap_recall(labels_a, scores_a, labels_b, scores_b, *,
-                            n_resamples=2000, confidence=0.95, random_state=42):
+                            n_resamples=2000, confidence=0.95, random_state=DEFAULT_RANDOM_STATE):
     """Percentile CI for Recall(B)-Recall(A), resampling aligned customers.
 
     Models and scores are fixed; each replicate draws N customers with
@@ -54,8 +55,8 @@ def paired_bootstrap_recall(labels_a, scores_a, labels_b, scores_b, *,
     if not 0 < confidence < 1:
         raise ValueError("confidence must be between 0 and 1")
 
-    rank_a, pos_a = _ranked_positives(labels_a, scores_a)
-    rank_b, pos_b = _ranked_positives(labels_b, scores_b)
+    rank_a, pos_a = _ranked_positives(labels_a, scores_a, random_state)
+    rank_b, pos_b = _ranked_positives(labels_b, scores_b, random_state)
     cutoffs = np.array([top_k_size(n, k / 100) for k in TOP_K_PERCENTAGES])
     # The point estimate matches ordinary evaluation on this cohort.
     recall_a = np.array([np.count_nonzero(pos_a < k) / len(pos_a) for k in cutoffs])

@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+DEFAULT_RANDOM_STATE = 42
+
 
 @dataclass
 class ExperimentConfig:
@@ -18,6 +20,6 @@ class ExperimentConfig:
     n_feature_categories: int = 100
     n_trials_linear: int = 30
     n_trials_lightgbm: int = 30
-    random_state: int = 42
+    random_state: int = DEFAULT_RANDOM_STATE
     n_startup_trials_linear: int = 10
     n_startup_trials_lightgbm: int = 10

@@ -30,8 +30,8 @@ def test_paired_bootstrap_reproducible_and_point_estimate():
     pd.testing.assert_frame_equal(first, second)
     for row in first.itertuples():
         k = row.top_k_percent / 100
-        assert row.recall_a == recall_at_k(y, a, k)
-        assert row.recall_b == recall_at_k(y, b, k)
+        assert row.recall_a == recall_at_k(y, a, k, random_state=7)
+        assert row.recall_b == recall_at_k(y, b, k, random_state=7)
         assert row.delta == pytest.approx(row.recall_b - row.recall_a)
         assert row.ci_low <= row.ci_high
     identical = paired_bootstrap_recall(y, a, y, a, n_resamples=50)
@@ -89,7 +89,7 @@ def test_paired_interval_matches_explicit_resamples():
     b = np.array([1, 1, 0, 0, 0, 1, 0, 1, 0, 0])
     sa = np.array([2., 2., 1., 0., 3., 4., 2., 2., 0., 0.])
     sb = np.array([3., 0., 1., 1., 2., 2., 2., 4., 1., 0.])
-    order_a, order_b = rank_scores(sa), rank_scores(sb)
+    order_a, order_b = rank_scores(sa, seed=3), rank_scores(sb, seed=3)
     rng = np.random.default_rng(3)
     deltas = []
     for _ in range(100):
