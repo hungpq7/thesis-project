@@ -45,7 +45,7 @@ def tune_ranker_csr(X_train, y_train, X_valid, y_valid_binary, features,
     if algorithm == "LINEAR" and fitted_scaler is None:
         fitted_scaler, X_train, X_valid = scale_linear_inputs(X_train, X_valid)
     if n_startup_trials is None:
-        n_startup_trials = 5 if algorithm == "LINEAR" else 10
+        n_startup_trials = 10
 
     def objective_fn(trial):
         params = suggest_params(trial, algorithm)

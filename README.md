@@ -72,7 +72,7 @@ best_params = exp.run(**candidate)
 
 - Algorithms: `linear`, `lightgbm`.
 - Objectives: `logistic` (binary), `mse` and `poisson` (binary or count; default count).
-- Linear: 15 trials (5 startup); LightGBM: 30 trials (10 startup).
+- Linear and LightGBM: 30 trials each (10 startup + 20 TPE).
 - Optimize validation Recall@20% using `lb_binary`.
 
 On `develop`, tuning loads train/valid NPZ once, never the test split. Linear fits `StandardScaler(with_mean=False)` on train once and transforms train/valid in-place (`copy=False`), reusing them across all Linear studies in a single run. If both algorithms are selected, LightGBM runs first on raw CSR. `train()` also scales once; saved Linear rankers retain the fitted scaler for raw-input prediction. The scaler is not cached across separate runs.
