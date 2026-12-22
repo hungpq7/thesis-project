@@ -77,7 +77,7 @@ best_params = exp.run(**candidate)
 
 On `develop`, tuning loads train/valid NPZ once, never the test split. Linear fits `StandardScaler(with_mean=False)` on train once and transforms train/valid in-place (`copy=False`), reusing them across all Linear studies in a single run. If both algorithms are selected, LightGBM runs first on raw CSR. `train()` also scales once; saved Linear rankers retain the fitted scaler for raw-input prediction. The scaler is not cached across separate runs.
 
-Parameters are saved to `model/best_params.csv` with columns `product,label,objective,algorithm,param_name,param_value,seconds`. Each run replaces only selected candidates. `seconds` measures the Optuna search, excluding shared scaling.
+Parameters are saved to `model/best_params.csv` with columns `product,algorithm,label,objective,param_name,param_value,seconds`. Each run replaces only selected candidates and sorts all rows by algorithm, label, objective (then product and parameter). `seconds` measures the Optuna search, excluding shared scaling.
 
 ### 5. Refit and evaluate
 

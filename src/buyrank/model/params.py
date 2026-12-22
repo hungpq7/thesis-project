@@ -4,7 +4,7 @@ import json
 from tempfile import NamedTemporaryFile
 
 
-FIELDS = ("product", "label", "objective", "algorithm", "param_name", "param_value", "seconds")
+FIELDS = ("product", "algorithm", "label", "objective", "param_name", "param_value", "seconds")
 
 
 def _read_params(path):
@@ -38,9 +38,11 @@ def save_params(path, updates, durations=None):
         try:
             writer = csv.writer(stream)
             writer.writerow(FIELDS)
-            for key, values in sorted(params.items()):
+            for key, values in sorted(params.items(), key=lambda item: (item[0][3], item[0][1], item[0][2], item[0][0])):
+                product, label, objective, algorithm = key
                 for param_name, param_value in sorted(values.items()):
-                    writer.writerow((*key, param_name, json.dumps(param_value), seconds.get(key, "")))
+                    writer.writerow((product, algorithm, label, objective, param_name,
+                                     json.dumps(param_value), seconds.get(key, "")))
             stream.close()
             temporary_path.replace(path)
         finally:
