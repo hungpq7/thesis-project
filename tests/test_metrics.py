@@ -1,5 +1,5 @@
 import numpy as np
-from buyrank.model.metrics import recall_at_k
+from buyrank.model.metrics import rank_scores, recall_at_k
 
 def test_recall():
     assert recall_at_k([1, 0, 1, 0], [0.8, 0.1, 0.9, 0.2], .5) == 1
@@ -24,3 +24,17 @@ def test_long_report_metrics_follow_fit_label():
     labels = {col: frame[col].to_numpy() for col in frame}
     assert evaluate_predictions(labels, predictions, "binary") == binary
     assert evaluate_predictions(labels, predictions, "count") == count
+
+
+def test_rank_scores_randomizes_all_ties_reproducibly():
+    scores = np.repeat([1., 3., 2.], 20)
+    order = rank_scores(scores)
+    np.testing.assert_array_equal(order, rank_scores(scores))
+    np.testing.assert_array_equal(np.sort(order), np.arange(len(scores)))
+    np.testing.assert_array_equal(scores[order], np.repeat([3., 2., 1.], 20))
+    for group in (order[:20], order[20:40], order[40:]):
+        assert not np.array_equal(group, np.sort(group))
+    assert not np.array_equal(order, rank_scores(scores, seed=43))
+    labels = np.arange(len(scores)) % 2
+    for k in (.05, .1, .2, .5):
+        assert recall_at_k(labels, scores, k) == labels[order[:int(len(scores)*k)]].sum() / labels.sum()

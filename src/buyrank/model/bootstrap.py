@@ -3,11 +3,12 @@ import numpy as np
 import pandas as pd
 
 from ..data.storage import TOP_K_PERCENTAGES, top_k_size
+from .metrics import rank_scores
 
 
 def _ranked_positives(labels, scores):
     # Keep the same ranking/tie order as evaluate_predictions.
-    order = np.argsort(-scores)
+    order = rank_scores(scores)
     positive_ranks = np.flatnonzero(labels[order])
     return order, positive_ranks
 

@@ -6,7 +6,7 @@ from buyrank import ExperimentConfig
 from buyrank.data.storage import save_dataset
 from buyrank.model import Experiment, paired_bootstrap_recall
 from buyrank.model.bootstrap import _ranked_positives, _weighted_recall
-from buyrank.model.metrics import recall_at_k
+from buyrank.model.metrics import rank_scores, recall_at_k
 from buyrank.model.params import save_params
 
 
@@ -89,7 +89,7 @@ def test_paired_interval_matches_explicit_resamples():
     b = np.array([1, 1, 0, 0, 0, 1, 0, 1, 0, 0])
     sa = np.array([2., 2., 1., 0., 3., 4., 2., 2., 0., 0.])
     sb = np.array([3., 0., 1., 1., 2., 2., 2., 4., 1., 0.])
-    order_a, order_b = np.argsort(-sa), np.argsort(-sb)
+    order_a, order_b = rank_scores(sa), rank_scores(sb)
     rng = np.random.default_rng(3)
     deltas = []
     for _ in range(100):

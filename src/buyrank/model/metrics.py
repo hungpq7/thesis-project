@@ -4,10 +4,17 @@ from sklearn.metrics import average_precision_score, r2_score, roc_auc_score, ro
 
 from ..data.storage import TOP_K_PERCENTAGES, top_k_size
 
+def rank_scores(scores, seed=42):
+    """Rank descending, breaking all exact score ties by seeded random priority."""
+    scores = np.asarray(scores, dtype=float)
+    tie_breaker = np.random.default_rng(seed).permutation(len(scores))
+    return np.lexsort((tie_breaker, -scores))
+
+
 def recall_at_k(y_true, y_pred, top_k=0.2):
     y_true = np.asarray(y_true)
     n = top_k_size(len(y_true), top_k)
-    top_idx = np.argsort(-np.asarray(y_pred))[:n]
+    top_idx = rank_scores(y_pred)[:n]
     return y_true[top_idx].sum() / y_true.sum() if y_true.sum() else 0.0
 
 def compare_recall(thresholds, df_pred_result, true_col='clf_label', pred_cols=None):
@@ -35,7 +42,7 @@ def evaluate_predictions(frame, predictions, label):
     """Compute metrics from a DataFrame or mapping of label arrays."""
     binary = np.asarray(frame["lb_binary"])
     predictions = np.asarray(predictions)
-    ranking = np.argsort(-predictions)
+    ranking = rank_scores(predictions)
     n_positive = binary.sum()
     metrics = {}
     for k in TOP_K_PERCENTAGES:
