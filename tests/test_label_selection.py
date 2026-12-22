@@ -46,9 +46,9 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         score_labels.append(labels.tolist())
         return original_recall(labels, *args, **kwargs)
 
-    def record_evaluation(frame, predictions, label):
+    def record_evaluation(frame, predictions, label, **kwargs):
         score_labels.append(frame["lb_binary"].tolist())
-        return original_evaluate(frame, predictions, label)
+        return original_evaluate(frame, predictions, label, **kwargs)
 
     monkeypatch.setattr(tuning_module, "recall_at_k", record_validation)
     monkeypatch.setattr(experiment_module, "evaluate_predictions", record_evaluation)

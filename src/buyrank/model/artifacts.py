@@ -7,7 +7,7 @@ import pandas as pd
 
 from ..data.storage import model_input_path, tabular_path
 from .params import _read_params, save_params
-from .reports import METRIC_FIELDS, upsert_metrics
+from .reports import POINT_FIELDS, upsert_metrics
 
 OBJECTIVE_NAMES = {"CLASSIFICATION": "logistic", "REGRESSION": "mse", "POISSON": "poisson"}
 
@@ -64,16 +64,13 @@ def migrate_product_artifacts(root, product):
                    for path in old_models.rglob(pattern)]
         for source in sorted(reports, key=lambda path: (path.stat().st_mtime_ns, str(path))):
             frame = pd.read_csv(source)
-            if not set(METRIC_FIELDS).issubset(frame.columns):
+            if not set(POINT_FIELDS).issubset(frame.columns):
                 continue  # Old wide Recall-only files must be recomputed.
-            rows = frame.loc[frame["product"] == product, METRIC_FIELDS].drop_duplicates(
-                METRIC_FIELDS[:-1], keep="last"
+            rows = frame.loc[frame["product"] == product, POINT_FIELDS].drop_duplicates(
+                POINT_FIELDS[:-1], keep="last"
             )
             upsert_metrics(evaluation / "metrics.csv", rows)
 
-        for source in (old_models / "bootstrap").glob("*.csv"):
-            destination = evaluation / "bootstrap" / source.name
-            destination.parent.mkdir(exist_ok=True)
-            copy2(source, destination)
         staged.rename(target)
     return target
+

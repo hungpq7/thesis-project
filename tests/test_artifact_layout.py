@@ -6,7 +6,7 @@ from buyrank.data.storage import save_dataset, model_input_version
 from buyrank.model import Experiment, PurchaseRanker
 from buyrank.model.params import save_params, load_params
 from buyrank.model.metrics import evaluate_predictions
-from buyrank.model.reports import METRIC_FIELDS
+from buyrank.model.reports import POINT_FIELDS
 
 
 def test_migrate_legacy_product_artifacts_without_overwrite(tmp_path):
@@ -33,7 +33,7 @@ def test_migrate_legacy_product_artifacts_without_overwrite(tmp_path):
     rows = [(*key, "valid", metric, value) for metric, value in metrics.items()]
     report = old_models / "runs" / "linear-mse-count"
     report.mkdir(parents=True)
-    pd.DataFrame(rows, columns=METRIC_FIELDS).to_csv(report / "valid_metrics.csv", index=False)
+    pd.DataFrame(rows, columns=POINT_FIELDS).to_csv(report / "valid_metrics.csv", index=False)
 
     assert exp.migrate_artifacts() == tmp_path / "258"
     assert old_path.is_file() and (old_splits / "model_input" / "X_train.npz").is_file()

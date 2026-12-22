@@ -9,9 +9,10 @@ from ..data.features import build_splits
 from .ranker import PurchaseRanker, scale_linear_inputs
 from .tuning import tune_ranker_csr
 from .metrics import evaluate_predictions
-from .bootstrap import paired_bootstrap_recall
+from .bootstrap import paired_bootstrap_recall, bootstrap_metric_replicates
+from . import bootstrap_reports as bs_reports
 from .params import load_params, save_params
-from .reports import METRIC_FIELDS, read_metrics, upsert_metrics, complete_report_keys, invalidate_metrics
+from .reports import GROUP_FIELDS, read_metrics, upsert_metrics, complete_report_keys, invalidate_metrics
 from .artifacts import migrate_product_artifacts
 
 
@@ -28,6 +29,7 @@ class Experiment:
         self.params_path = self.model_dir / "best_params.csv"
         self.report_dir = self.product_dir / "evaluation"
         self.metrics_path = self.report_dir / "metrics.csv"
+        self.pairwise_path = self.report_dir / "pairwise.csv"
         self.candidate = (None, None, None)
         self.dataset = {}
         self._data_versions = {}
@@ -52,6 +54,7 @@ class Experiment:
             con.close()
         self.dataset = {}
         self._data_versions = {}
+        self._refresh_bootstrap_reports()
 
     def load_data(self):
         """Reload the prepared splits from disk into the dataset cache."""
@@ -205,9 +208,9 @@ class Experiment:
             else:
                 reports = self._score_rankers(phase, keys, saved_params)
                 # Upsert the whole phase once, preserving every other candidate/phase.
-                upsert_metrics(self.metrics_path, [row for rows in reports.values() for row in rows])
-                for key, rows in reports.items():
-                    results[key][phase] = pd.DataFrame(rows, columns=METRIC_FIELDS)
+                published = self._publish_metrics([row for rows in reports.values() for row in rows])
+                for key, group in published.groupby(GROUP_FIELDS, sort=False):
+                    results[key[:4]][phase] = group.reset_index(drop=True)
         return results
 
     def _fit_rankers(self, split, configurations, saved_params):
@@ -229,7 +232,9 @@ class Experiment:
             model_path = self._evaluation_model_path(key, split)
             ranker.save(model_path)
             invalidate_metrics(self.metrics_path, [(*key, split)])
+            bs_reports.replicate_path(self, key, split).unlink(missing_ok=True)
             paths[key] = model_path
+        self._refresh_bootstrap_reports()
         return paths
 
     def refit(self, split=None, *, algorithm=None, objective=None, label=None, candidate=None):
@@ -299,7 +304,7 @@ class Experiment:
             split = "test"
         configurations, report_dir, saved_params = self._evaluation_context(split, algorithm, objective, label)
         reports = self._score_rankers(split, configurations, saved_params)
-        return upsert_metrics(self.metrics_path, [row for rows in reports.values() for row in rows])
+        return self._publish_metrics([row for rows in reports.values() for row in rows])
 
     def _bootstrap_candidate(self, split, candidate):
         if not isinstance(candidate, dict) or set(candidate) != {"algorithm", "objective", "label"}:
@@ -319,61 +324,138 @@ class Experiment:
             raise ValueError("Parquet and NPZ labels differ. Run exp.prepare_data() and refit.")
         return ids
 
-    def bootstrap_eval(self, candidate_a, candidate_b=None, *, split="test",
-                       split_b=None, n_resamples=2000, confidence=0.95, random_state=None):
-        """Compare B minus A on a common split, or on customers in both periods."""
-        split_b = split if split_b is None else split_b
-        if candidate_b is None:
-            if split == split_b:
-                raise ValueError("Specify candidate_b to compare two models on the same split")
-            candidate_b = candidate_a
-        key_a, params_a = self._bootstrap_candidate(split, candidate_a)
-        key_b, params_b = self._bootstrap_candidate(split_b, candidate_b)
+    def _refresh_bootstrap_reports(self):
+        if self.pairwise_path.is_file() or (self.report_dir / "replicates").is_dir():
+            return self.aggregate_bootstrap()
+        return None
+
+    def _publish_metrics(self, rows):
+        incoming = upsert_metrics(self.metrics_path, rows)
+        refreshed = self._refresh_bootstrap_reports()
+        if refreshed is None:
+            return incoming
+        keys = set(incoming[GROUP_FIELDS].itertuples(index=False, name=None))
+        metrics = refreshed["metrics"]
+        return metrics.loc[[key in keys for key in metrics[GROUP_FIELDS].itertuples(index=False, name=None)]].reset_index(drop=True)
+
+    def aggregate_bootstrap(self):
+        """Recompute both CSV reports from saved replicates, without prediction."""
+        return bs_reports.aggregate(self, load_params(self.params_path))
+
+    def _bootstrap_phase(self, phase, keys, params, n_resamples, only_new):
+        if only_new:
+            complete = complete_report_keys(read_metrics(self.metrics_path))
+            keys = [key for key in keys if (*key, phase) not in complete
+                    or bs_reports.read_replicates(self, key, phase, params[key], n_resamples) is None]
+        if not keys:
+            return
+        for key, labels, scores in self._ranker_predictions(phase, keys, params):
+            metrics = evaluate_predictions(labels, scores, key[1], random_state=self.config.random_state)
+            samples = bootstrap_metric_replicates(
+                labels, scores, key[1], n_resamples=n_resamples,
+                random_state=self.config.random_state,
+            )
+            # Persist each candidate before proceeding; interrupted runs can resume.
+            upsert_metrics(self.metrics_path, [(*key, phase, metric, value) for metric, value in metrics.items()])
+            bs_reports.save_replicates(self, key, phase, params[key], samples, len(scores))
+
+    def bootstrap_eval(self, candidate_a=None, candidate_b=None, *, split=None, split_b=None,
+                       algorithm=None, objective=None, label=None, candidate=None,
+                       n_resamples=2000, confidence=0.95, random_state=None):
+        """Save per-candidate replicates and aggregate 95% percentile CIs.
+
+        candidate="all" or "new" processes tuned candidates in both phases
+        (or one named split). A specific candidate uses the evaluate filters.
+        """
+        if not isinstance(n_resamples, (int, np.integer)) or n_resamples < 1:
+            raise ValueError("n_resamples must be a positive integer")
+        if confidence != 0.95:
+            raise ValueError("The q_025/q_975 report uses fixed 95% intervals")
         if random_state is not None and random_state != self.config.random_state:
             raise ValueError("Set random_state in ExperimentConfig to use a different seed")
-        random_state = self.config.random_state
+        if split is not None and split not in ("valid", "test"):
+            raise ValueError("split must be valid or test")
 
-        if split == split_b:
-            keys = list(dict.fromkeys((key_a, key_b)))
-            predictions = {key: (labels["lb_binary"], scores) for key, labels, scores in
-                           self._ranker_predictions(split, keys, {**params_a, **params_b})}
-            labels_a, scores_a = predictions[key_a]
-            labels_b, scores_b = predictions[key_b]
+        if candidate_a is not None:
+            if any(value is not None for value in (algorithm, objective, label, candidate)):
+                raise ValueError("Use either candidate dictionaries or evaluation filters")
+            split = split or "test"
+            split_b = split if split_b is None else split_b
+            if split_b != split:
+                return self._bootstrap_temporal(candidate_a, candidate_b or candidate_a, split, split_b, n_resamples)
+            if candidate_b is None:
+                raise ValueError("Specify candidate_b to compare two models on the same split")
+            key_a, params = self._bootstrap_candidate(split, candidate_a)
+            key_b, _ = self._bootstrap_candidate(split_b, candidate_b)
+            self._bootstrap_phase(split, list(dict.fromkeys((key_a, key_b))), params, n_resamples, True)
+            pairwise = self.aggregate_bootstrap()["pairwise"]
+            # The file keeps one canonical orientation; explicit comparisons return B minus A.
+            def select(a, b):
+                mask = np.ones(len(pairwise), dtype=bool)
+                for col, value in bs_reports.pair_metadata((*a, split), (*b, split)).items():
+                    mask &= pairwise[col].eq(value).to_numpy()
+                return pairwise.loc[mask].copy()
+            selected = select(key_a, key_b)
+            if selected.empty and key_a != key_b:
+                selected = select(key_b, key_a)
+                selected[["value", "q_025", "q_975"]] = -selected[["value", "q_975", "q_025"]].to_numpy()
+                selected = selected.rename(columns={f"{field}_{side}": f"{field}_{other}"
+                    for field in ("phase", "label", "objective", "algorithm", "source")
+                    for side, other in (("a", "b"), ("b", "a"))})
+            return selected.reindex(columns=bs_reports.PAIR_FIELDS).reset_index(drop=True)
+
+        if candidate_b is not None or split_b is not None:
+            raise ValueError("Specify candidate_a for an explicit pair")
+        if candidate is not None:
+            if candidate not in ("all", "new"):
+                raise ValueError("candidate must be 'all' or 'new'")
+            if any(value is not None for value in (algorithm, objective, label)):
+                raise ValueError("Batch candidate mode takes no individual filters")
+            params = load_params(self.params_path)
+            keys = [key for key in sorted(params) if key[0] == int(self.config.product)]
+            for phase in ((split,) if split else ("valid", "test")):
+                self._bootstrap_phase(phase, keys, params, n_resamples, candidate == "new")
         else:
-            _, labels, scores_a = next(self._ranker_predictions(split, [key_a], params_a))
-            labels_a = labels["lb_binary"]
-            _, labels, scores_b = next(self._ranker_predictions(split_b, [key_b], params_b))
-            labels_b = labels["lb_binary"]
-        n_a, n_b = len(labels_a), len(labels_b)
-        if split != split_b:
-            ids_a = self._bootstrap_client_index(split, labels_a)
-            ids_b = self._bootstrap_client_index(split_b, labels_b)
-            common = ids_a.intersection(ids_b, sort=False)
-            if not len(common):
-                raise ValueError("No common customers between evaluation splits")
-            ia, ib = ids_a.get_indexer(common), ids_b.get_indexer(common)
-            labels_a, scores_a = labels_a[ia], scores_a[ia]
-            labels_b, scores_b = labels_b[ib], scores_b[ib]
+            split = split or "test"
+            keys, _, params = self._evaluation_context(split, algorithm, objective, label)
+            self._bootstrap_phase(split, keys, params, n_resamples, False)
+        return self.aggregate_bootstrap()
 
+    def _bootstrap_temporal(self, candidate_a, candidate_b, split, split_b, n_resamples):
+        """Retain explicit cross-period Recall comparisons on common client IDs."""
+        key_a, params_a = self._bootstrap_candidate(split, candidate_a)
+        key_b, params_b = self._bootstrap_candidate(split_b, candidate_b)
+        _, labels, scores_a = next(self._ranker_predictions(split, [key_a], params_a))
+        labels_a = labels["lb_binary"]
+        _, labels, scores_b = next(self._ranker_predictions(split_b, [key_b], params_b))
+        labels_b = labels["lb_binary"]
+        ids_a = self._bootstrap_client_index(split, labels_a)
+        ids_b = self._bootstrap_client_index(split_b, labels_b)
+        common = ids_a.intersection(ids_b, sort=False)
+        if not len(common):
+            raise ValueError("No common customers between evaluation splits")
+        ia, ib = ids_a.get_indexer(common), ids_b.get_indexer(common)
         results = paired_bootstrap_recall(
-            labels_a, scores_a, labels_b, scores_b, n_resamples=n_resamples,
-            confidence=confidence, random_state=random_state,
+            labels_a[ia], scores_a[ia], labels_b[ib], scores_b[ib],
+            n_resamples=n_resamples, random_state=self.config.random_state,
         )
-        metadata = {
-            "product": int(self.config.product),
-            "phase_a": split, "label_a": key_a[1], "objective_a": key_a[2], "algorithm_a": key_a[3],
-            "phase_b": split_b, "label_b": key_b[1], "objective_b": key_b[2], "algorithm_b": key_b[3],
-            "n_rows_a": n_a, "n_rows_b": n_b,
-        }
-        for col, value in reversed(list(metadata.items())):
-            results.insert(0, col, value)
-
-        report_dir = self.report_dir / "bootstrap"
-        report_dir.mkdir(parents=True, exist_ok=True)
-        name_a = "-".join((split, *key_a[1:]))
-        name_b = "-".join((split_b, *key_b[1:]))
-        results.to_csv(report_dir / f"{name_a}__{name_b}_bootstrap.csv", index=False)
-        return results
+        _, source_a = bs_reports.source_ids(self, key_a, split, params_a[key_a])
+        _, source_b = bs_reports.source_ids(self, key_b, split_b, params_b[key_b])
+        metadata = bs_reports.pair_metadata((*key_a, split), (*key_b, split_b))
+        incoming = pd.DataFrame([
+            dict(metadata, metric=f"recall_{row.top_k_percent:02d}", value=row.delta,
+                 q_025=row.ci_low, q_975=row.ci_high, n_customers=row.n_customers,
+                 n_resamples=row.n_resamples, n_effective=row.n_effective,
+                 source_a=source_a, source_b=source_b)
+            for row in results.itertuples()
+        ], columns=bs_reports.PAIR_FIELDS)
+        previous = self.aggregate_bootstrap()["pairwise"]
+        mask = np.ones(len(previous), dtype=bool)
+        for col, value in metadata.items():
+            mask &= previous[col].eq(value).to_numpy()
+        previous = previous.loc[~mask]
+        bs_reports.save_pairwise(self.pairwise_path, incoming if previous.empty else pd.concat([previous, incoming]))
+        return incoming
 
     def run(self, *, algorithm=None, objective=None, label=None):
         """Tune and save one parameter bundle for the selected configurations.

@@ -65,7 +65,9 @@ On `develop`, this only saves files and returns `None`:
     <algorithm>_<label>_<objective>_<phase>.joblib
   evaluation/
     metrics.csv
-    bootstrap/
+    pairwise.csv
+    replicates/
+      <algorithm>_<label>_<objective>_<phase>.csv
 ```
 
 Features use CSR; labels contain only `lb_binary` and `lb_count`. Client IDs remain in Parquet. Row and feature order match Parquet. Existing NPZ files with client IDs still work. Rebuild older Parquet-only data before tuning on `develop`.
@@ -106,33 +108,43 @@ results = exp.evaluate(candidate="new")
 
 `"new"` handles missing rankers or metric reports; `"all"` handles every tuned candidate for the product. Older Recall-only reports are not considered complete.
 
-One table, `<product>/evaluation/metrics.csv`, stores both phases and uses columns `product,label,objective,algorithm,phase,metric,value`.
+One table, `<product>/evaluation/metrics.csv`, stores both phases and uses columns `product,label,objective,algorithm,phase,metric,value,q_025,q_975`. CI bounds are empty until bootstrap is run.
 
 - All candidates: TP, Recall, Precision at 5%, 10%, 20%.
 - Binary: ROC AUC, average precision.
 - Count: R², RMSE.
 
-Split denominators are saved in `<product>/splits/split_summary.csv` (`n_rows,n_positive,n_selected_05/10/20`). Evaluation replaces only the selected candidate/phase groups; refitting invalidates only affected rows.
+Split denominators are saved in `<product>/splits/split_summary.csv` (`n_rows,n_positive,n_selected_05/10/20`). Evaluation replaces only the selected candidate/phase groups; valid bootstrap intervals are retained. Refitting invalidates the affected metrics, replicates and pairwise results.
 
-### 6. Paired bootstrap
-
-Compare two fitted candidates on the same split (B minus A):
+### 6. Bootstrap evaluation
 
 ```python
-a = dict(algorithm="linear", objective="poisson", label="count")
-b = dict(algorithm="lightgbm", objective="poisson", label="count")
-display(exp.bootstrap_eval(a, b, split="test"))
+exp.bootstrap_eval(candidate="new", n_resamples=2000)
+# Or bootstrap all tuned candidates again:
+# exp.bootstrap_eval(candidate="all", n_resamples=2000)
 ```
 
-Or compare validation and test for the same candidate:
+Both modes process valid and test by default; add `split="test"` to run one phase. Single candidates use the same algorithm/objective/label filters as `evaluate`. Models are not refitted. `"new"` skips compatible, complete replicate files; changing the seed, fitted model, split inputs or replicate count requires new samples.
+
+- `replicates/<algorithm>_<label>_<objective>_<phase>.csv`: one row per replicate, all evaluation metrics for that label, and sampling/model version IDs.
+- `metrics.csv`: point estimates and the 2.5%/97.5% bootstrap quantiles.
+- `pairwise.csv`: one row per candidate pair, phase and shared metric. `value` is B−A; `q_025,q_975` are percentiles of the paired replicate differences, not differences of individual CI endpoints. `n_effective` counts valid paired replicates. Pairs are stored once in algorithm/label/objective order.
+
+Resample the full split with replacement using the shared config seed (same draws for each candidate within a phase). Scores are predicted once per candidate and sorted once for resampling; multiplicities preserve fixed randomized tie priorities. ROC AUC/AP keep score ties grouped. Undefined replicate metrics stay empty, with replicate IDs retained. All other metrics use the same definitions as evaluation. Matching sampling IDs, replicate counts and customer counts are required for pairwise CIs; cross-label pairs compare only shared metrics.
+
+To refresh the two CI tables without predicting or resampling:
 
 ```python
-display(exp.bootstrap_eval(a, split="valid", split_b="test"))
+exp.aggregate_bootstrap()
 ```
 
-Defaults: 2,000 paired resamples of the full common cohort, 95% percentile CI, Recall@5/10/20%, fixed seed from config. Temporal comparisons match `client_id` using only the Parquet index and binary label; same-split comparisons use NPZ alone for CSR rankers. Models are not refitted. Scores are sorted once, with fixed tie order; resamples use multiplicity weights and omit zero-positive replicates. Reports are saved in `<product>/evaluation/bootstrap/` with recalls, B−A, CI bounds, cohort sizes and effective replicate count.
+An explicit temporal Recall comparison is still available on common `client_id` values; these rows also go to `pairwise.csv` with different phases and are not derived from full-split replicates:
 
-Intervals quantify customer-sampling uncertainty conditional on fitted models and observed periods; they do not establish temporal generalization or diagnose overfitting.
+```python
+exp.bootstrap_eval(candidate, split="valid", split_b="test")
+```
+
+Intervals quantify customer-sampling uncertainty conditional on fitted models and observed periods, not training or tuning uncertainty. They do not establish temporal generalization, diagnose overfitting, or adjust for multiple comparisons.
 
 ### Migrate existing outputs
 
@@ -142,7 +154,7 @@ Before using the new product folder, run once:
 exp.migrate_artifacts()
 ```
 
-Copies the previous `preprocessed/<product>/` and `model/` CSV/model artifacts into the new layout, retaining originals and durations. Old long-format metric reports are merged; older wide reports must be evaluated again. If NPZ files are missing, prepare again. If copied timestamps differ, refit stale rankers. Migration refuses to overwrite an existing product folder.
+Copies the previous `preprocessed/<product>/` and `model/` CSV/model artifacts into the new layout, retaining originals and durations. Old long-format metric reports are merged; older wide reports must be evaluated again. Legacy bootstrap summaries cannot reconstruct replicate-level CIs; rerun bootstrap. If NPZ files are missing, prepare again. If copied timestamps differ, refit stale rankers. Migration refuses to overwrite an existing product folder.
 
 ## Development
 
