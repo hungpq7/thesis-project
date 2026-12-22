@@ -107,6 +107,26 @@ Metric files (`valid_metrics.csv`, `test_metrics.csv`) use columns `product,labe
 
 Split denominators are saved in `split_summary.csv` (`n_rows,n_positive,n_selected_05/10/20`). Filtered reports are under `model/<product>/runs/<algorithm>-<objective>[-<label>]/`.
 
+### 6. Paired bootstrap
+
+Compare two fitted candidates on the same split (B minus A):
+
+```python
+a = dict(algorithm="linear", objective="poisson", label="count")
+b = dict(algorithm="lightgbm", objective="poisson", label="count")
+display(exp.bootstrap_eval(a, b, split="test"))
+```
+
+Or compare validation and test for the same candidate:
+
+```python
+display(exp.bootstrap_eval(a, split="valid", split_b="test"))
+```
+
+Defaults: 2,000 paired resamples of the full common cohort, 95% percentile CI, Recall@5/10/20%, fixed seed from config. Temporal comparisons match `client_id` using only the Parquet index and binary label; same-split comparisons use NPZ alone for CSR rankers. Models are not refitted. Scores are sorted once, with fixed tie order; resamples use multiplicity weights and omit zero-positive replicates. Reports are saved in `model/<product>/bootstrap/` with recalls, B−A, CI bounds, cohort sizes and effective replicate count.
+
+Intervals quantify customer-sampling uncertainty conditional on fitted models and observed periods; they do not establish temporal generalization or diagnose overfitting.
+
 ## Development
 
 ```bash

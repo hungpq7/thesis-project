@@ -10,6 +10,7 @@ from ..data.features import build_splits
 from .ranker import PurchaseRanker, scale_linear_inputs
 from .tuning import tune_ranker_csr
 from .metrics import evaluate_predictions
+from .bootstrap import paired_bootstrap_recall
 from .params import load_params, save_params
 
 
@@ -250,17 +251,15 @@ class Experiment:
         configurations, _, saved_params = self._evaluation_context(split, algorithm, objective, label)
         return self._fit_rankers(split, configurations, saved_params)
 
-    def _score_rankers(self, split, configurations, saved_params):
+    def _ranker_predictions(self, split, configurations, saved_params):
         self.dataset = {}
         self._data_versions = {}
         fit_split = "train" if split == "valid" else "valid"
         fit_version = model_input_version(self.processed_dir, fit_split)
         inputs, features = load_model_inputs(self.processed_dir, splits=(split,))
         X, labels = inputs[split]
-        reports = {}
         legacy_frame = None
         for key in configurations:
-            product, fit_label, selected, name = key
             model_path = self._evaluation_model_path(key, split)
             if not model_path.is_file():
                 raise FileNotFoundError(f"Missing ranker at {model_path}. Run exp.refit({split!r}) with the same candidate.")
@@ -289,6 +288,12 @@ class Experiment:
                            for col, values in labels.items()):
                         raise ValueError("Legacy Parquet and NPZ labels differ. Run exp.prepare_data() and refit.")
                 predictions = ranker.predict(legacy_frame)
+            yield key, labels, predictions
+
+    def _score_rankers(self, split, configurations, saved_params):
+        reports = {}
+        for key, labels, predictions in self._ranker_predictions(split, configurations, saved_params):
+            product, fit_label, selected, name = key
             metrics = evaluate_predictions(labels, predictions, fit_label)
             reports[key] = [
                 (product, fit_label, selected, name, split, metric, value)
@@ -313,6 +318,79 @@ class Experiment:
         configurations, report_dir, saved_params = self._evaluation_context(split, algorithm, objective, label)
         reports = self._score_rankers(split, configurations, saved_params)
         return self._write_metrics([row for rows in reports.values() for row in rows], report_dir, split)
+
+    def _bootstrap_candidate(self, split, candidate):
+        if not isinstance(candidate, dict) or set(candidate) != {"algorithm", "objective", "label"}:
+            raise ValueError("Specify candidate as dict(algorithm=..., objective=..., label=...)")
+        configurations, _, saved_params = self._evaluation_context(split, **candidate)
+        if len(configurations) != 1:
+            raise ValueError("Bootstrap requires exactly one candidate per side")
+        return configurations[0], saved_params
+
+    def _bootstrap_client_index(self, split, labels):
+        # Index and binary label only; the feature matrix remains CSR.
+        frame = pd.read_parquet(tabular_path(self.processed_dir, split), columns=["lb_binary"])
+        ids = frame.index
+        if ids.name != "client_id" or not ids.is_unique or ids.hasnans:
+            raise ValueError("Paired temporal bootstrap requires unique nonmissing client_id indices")
+        if not np.array_equal(frame["lb_binary"].to_numpy(), labels):
+            raise ValueError("Parquet and NPZ labels differ. Run exp.prepare_data() and refit.")
+        return ids
+
+    def bootstrap_eval(self, candidate_a, candidate_b=None, *, split="test",
+                       split_b=None, n_resamples=2000, confidence=0.95, random_state=None):
+        """Compare B minus A on a common split, or on customers in both periods."""
+        split_b = split if split_b is None else split_b
+        if candidate_b is None:
+            if split == split_b:
+                raise ValueError("Specify candidate_b to compare two models on the same split")
+            candidate_b = candidate_a
+        key_a, params_a = self._bootstrap_candidate(split, candidate_a)
+        key_b, params_b = self._bootstrap_candidate(split_b, candidate_b)
+        if random_state is None:
+            random_state = self.config.random_state
+
+        if split == split_b:
+            keys = list(dict.fromkeys((key_a, key_b)))
+            predictions = {key: (labels["lb_binary"], scores) for key, labels, scores in
+                           self._ranker_predictions(split, keys, {**params_a, **params_b})}
+            labels_a, scores_a = predictions[key_a]
+            labels_b, scores_b = predictions[key_b]
+        else:
+            _, labels, scores_a = next(self._ranker_predictions(split, [key_a], params_a))
+            labels_a = labels["lb_binary"]
+            _, labels, scores_b = next(self._ranker_predictions(split_b, [key_b], params_b))
+            labels_b = labels["lb_binary"]
+        n_a, n_b = len(labels_a), len(labels_b)
+        if split != split_b:
+            ids_a = self._bootstrap_client_index(split, labels_a)
+            ids_b = self._bootstrap_client_index(split_b, labels_b)
+            common = ids_a.intersection(ids_b, sort=False)
+            if not len(common):
+                raise ValueError("No common customers between evaluation splits")
+            ia, ib = ids_a.get_indexer(common), ids_b.get_indexer(common)
+            labels_a, scores_a = labels_a[ia], scores_a[ia]
+            labels_b, scores_b = labels_b[ib], scores_b[ib]
+
+        results = paired_bootstrap_recall(
+            labels_a, scores_a, labels_b, scores_b, n_resamples=n_resamples,
+            confidence=confidence, random_state=random_state,
+        )
+        metadata = {
+            "product": int(self.config.product),
+            "phase_a": split, "label_a": key_a[1], "objective_a": key_a[2], "algorithm_a": key_a[3],
+            "phase_b": split_b, "label_b": key_b[1], "objective_b": key_b[2], "algorithm_b": key_b[3],
+            "n_rows_a": n_a, "n_rows_b": n_b,
+        }
+        for col, value in reversed(list(metadata.items())):
+            results.insert(0, col, value)
+
+        report_dir = self.model_dir / "bootstrap"
+        report_dir.mkdir(parents=True, exist_ok=True)
+        name_a = "-".join((split, *key_a[1:]))
+        name_b = "-".join((split_b, *key_b[1:]))
+        results.to_csv(report_dir / f"{name_a}__{name_b}_bootstrap.csv", index=False)
+        return results
 
     def run(self, *, algorithm=None, objective=None, label=None):
         """Tune and save one parameter bundle for the selected configurations.
