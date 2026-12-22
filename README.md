@@ -88,7 +88,7 @@ display(exp.evaluate("valid", **candidate))
 display(exp.evaluate("test", **candidate))
 ```
 
-Refit on train for validation, and validation for test. Rankers are saved under `model/<product>/<ALGORITHM>/<OBJECTIVE>/<label>/<split>/ranker.joblib`. Refit if a ranker is missing or stale. Refit/evaluate still load Parquet on `develop`.
+Refit on train for validation, and validation for test. Rankers are saved under `model/<product>/<ALGORITHM>/<OBJECTIVE>/<label>/<split>/ranker.joblib`. Refit if a ranker is missing or stale. Refit/evaluate load only the required CSR/label NPZ split; batch mode reuses it across candidates. Refit scales once per fitting split for Linear. Old CSR rankers can be evaluated if their recorded Parquet timestamp still matches; old dense rankers use Parquet until refitted. New rankers check NPZ timestamps.
 
 Batch mode:
 

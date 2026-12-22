@@ -75,6 +75,15 @@ def save_dataset(directory, dataset, feature_cats):
     (directory / "feature_cats.json").write_text(json.dumps([int(c) for c in feature_cats]))
     save_split_summary(directory, dataset)
 
+def model_input_version(directory, split):
+    """Track the actual CSR feature and label files used for fitting."""
+    paths = [Path(directory) / "model_input" / f"{prefix}_{split}.npz"
+             for prefix in ("X", "y")]
+    if any(not path.is_file() for path in paths):
+        raise FileNotFoundError("Missing fitted NPZ inputs. Run exp.prepare_data() first.")
+    return ("npz", *(path.stat().st_mtime_ns for path in paths))
+
+
 def load_model_inputs(directory, splits=("train", "valid")):
     """Load only requested sparse features and fitting/scoring labels."""
     directory = Path(directory)

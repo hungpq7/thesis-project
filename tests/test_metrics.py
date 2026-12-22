@@ -21,3 +21,6 @@ def test_long_report_metrics_follow_fit_label():
     count = evaluate_predictions(frame, predictions, "count")
     assert count["r2"] == 1 and count["rmse"] == 0
     assert "roc_auc" not in count and "r2" not in binary
+    labels = {col: frame[col].to_numpy() for col in frame}
+    assert evaluate_predictions(labels, predictions, "binary") == binary
+    assert evaluate_predictions(labels, predictions, "count") == count

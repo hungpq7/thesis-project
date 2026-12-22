@@ -32,8 +32,8 @@ def compare_recall(thresholds, df_pred_result, true_col='clf_label', pred_cols=N
 
 
 def evaluate_predictions(frame, predictions, label):
-    """Compute top-K buyer metrics and metrics specific to the fit label."""
-    binary = frame["lb_binary"].to_numpy()
+    """Compute metrics from a DataFrame or mapping of label arrays."""
+    binary = np.asarray(frame["lb_binary"])
     predictions = np.asarray(predictions)
     ranking = np.argsort(-predictions)
     n_positive = binary.sum()
@@ -46,7 +46,7 @@ def evaluate_predictions(frame, predictions, label):
         metrics[f"precision_{k:02d}"] = tp / n_selected if n_selected else 0.0
 
     if label == "count":
-        count = frame["lb_count"].to_numpy()
+        count = np.asarray(frame["lb_count"])
         metrics["r2"] = r2_score(count, predictions) if len(count) > 1 else np.nan
         metrics["rmse"] = root_mean_squared_error(count, predictions) if len(count) else np.nan
     else:

@@ -2,8 +2,9 @@
 from pathlib import Path
 import json
 import pandas as pd
+import numpy as np
 from ..data.loading import connect
-from ..data.storage import save_dataset, load_dataset, load_model_inputs, tabular_path
+from ..data.storage import save_dataset, load_dataset, load_model_inputs, model_input_version, tabular_path
 from ..data.affinity import select_feature_categories
 from ..data.features import build_splits
 from .ranker import PurchaseRanker, scale_linear_inputs
@@ -173,11 +174,7 @@ class Experiment:
             raise FileNotFoundError(
                 f"Missing fitted parameters in {self.params_path} for {missing}. Run exp.run() first."
             )
-        self._ensure_data_loaded()
-        fit_split = "train" if split == "valid" else "valid"
-        fit_version = self._data_versions.get(fit_split)
-        features = [c for c in self.dataset["train"] if c.startswith("ft_")]
-        return configurations, report_dir, saved_params, fit_split, fit_version, features
+        return configurations, report_dir, saved_params
 
     def _evaluation_model_path(self, key, split):
         _, label, objective, algorithm = key
@@ -189,31 +186,60 @@ class Experiment:
         if any(value is not None for value in (split, algorithm, objective, label)):
             raise ValueError("Batch candidate mode runs both splits and takes no individual filters")
 
+        saved_params = load_params(self.params_path)
         results = {}
-        for key in sorted(load_params(self.params_path)):
+        selected = {}
+        for key in sorted(saved_params):
             if key[0] != int(self.config.product):
                 continue
             _, fit_label, fit_objective, fit_algorithm = key
-            filters = dict(algorithm=fit_algorithm, objective=fit_objective, label=fit_label)
-            _, report_dir, _ = self._tuning_candidates(**filters)
+            _, report_dir, _ = self._tuning_candidates(fit_algorithm, fit_objective, fit_label)
             phases = ("valid", "test")
             missing_models = {phase for phase in phases if not self._evaluation_model_path(key, phase).is_file()}
             report_paths = {phase: report_dir / f"{phase}_metrics.csv" for phase in phases}
             missing_reports = any(not path.is_file() for path in report_paths.values())
             if candidate == "new" and not (missing_models or missing_reports):
                 continue
-
             results[key] = {}
-            for phase in phases:
-                if method == "refit":
-                    if candidate == "new" and phase not in missing_models:
-                        continue
-                    # A report from a previous ranker must be regenerated.
-                    results[key][phase] = self.refit(phase, **filters)[key]
-                    report_paths[phase].unlink(missing_ok=True)
-                else:
-                    results[key][phase] = self.evaluate(phase, **filters)
+            selected[key] = (report_dir, missing_models)
+
+        # Load one split at a time and reuse it across all selected candidates.
+        for phase in ("valid", "test"):
+            keys = [key for key, (_, missing) in selected.items()
+                    if method != "refit" or candidate == "all" or phase in missing]
+            if not keys:
+                continue
+            if method == "refit":
+                paths = self._fit_rankers(phase, keys, saved_params)
+                for key, path in paths.items():
+                    results[key][phase] = path
+                    (selected[key][0] / f"{phase}_metrics.csv").unlink(missing_ok=True)
+            else:
+                reports = self._score_rankers(phase, keys, saved_params)
+                for key, rows in reports.items():
+                    results[key][phase] = self._write_metrics(rows, selected[key][0], phase)
         return results
+
+    def _fit_rankers(self, split, configurations, saved_params):
+        self.dataset = {}
+        self._data_versions = {}
+        fit_split = "train" if split == "valid" else "valid"
+        fit_version = model_input_version(self.processed_dir, fit_split)
+        inputs, features = load_model_inputs(self.processed_dir, splits=(fit_split,))
+        X, labels = inputs[fit_split]
+        paths = {}
+        scaler = None
+        for key in sorted(configurations, key=lambda key: key[3] == "linear"):
+            _, fit_label, selected, name = key
+            if name == "linear" and scaler is None:
+                scaler, X, _ = scale_linear_inputs(X, copy=False)
+            ranker = PurchaseRanker(OBJECTIVES[selected], name.upper(), features)
+            ranker.fit_csr(X, labels, saved_params[key], label=fit_label, fitted_scaler=scaler)
+            ranker.fit_data_version_ = fit_version
+            model_path = self._evaluation_model_path(key, split)
+            ranker.save(model_path)
+            paths[key] = model_path
+        return paths
 
     def refit(self, split=None, *, algorithm=None, objective=None, label=None, candidate=None):
         """Fit and save rankers for one split or a batch of tuned candidates."""
@@ -221,19 +247,62 @@ class Experiment:
             return self._run_batch("refit", candidate, split, algorithm, objective, label)
         if split is None:
             split = "test"
-        configurations, _, saved_params, fit_split, fit_version, features = self._evaluation_context(
-            split, algorithm, objective, label
-        )
-        paths = {}
+        configurations, _, saved_params = self._evaluation_context(split, algorithm, objective, label)
+        return self._fit_rankers(split, configurations, saved_params)
+
+    def _score_rankers(self, split, configurations, saved_params):
+        self.dataset = {}
+        self._data_versions = {}
+        fit_split = "train" if split == "valid" else "valid"
+        fit_version = model_input_version(self.processed_dir, fit_split)
+        inputs, features = load_model_inputs(self.processed_dir, splits=(split,))
+        X, labels = inputs[split]
+        reports = {}
+        legacy_frame = None
         for key in configurations:
-            _, fit_label, selected, name = key
-            ranker = PurchaseRanker(OBJECTIVES[selected], name.upper(), features)
-            ranker.fit(self.dataset[fit_split], saved_params[key], label=fit_label)
-            ranker.fit_data_version_ = fit_version
+            product, fit_label, selected, name = key
             model_path = self._evaluation_model_path(key, split)
-            ranker.save(model_path)
-            paths[key] = model_path
-        return paths
+            if not model_path.is_file():
+                raise FileNotFoundError(f"Missing ranker at {model_path}. Run exp.refit({split!r}) with the same candidate.")
+            ranker = PurchaseRanker.load(model_path)
+            saved_version = getattr(ranker, "fit_data_version_", None)
+            current_version = fit_version
+            if isinstance(saved_version, int):
+                # Previously fitted rankers recorded the Parquet timestamp.
+                legacy_path = tabular_path(self.processed_dir, fit_split)
+                current_version = legacy_path.stat().st_mtime_ns if legacy_path.is_file() else None
+            if (ranker.params_ != saved_params[key] or ranker.ft_cols != features
+                    or saved_version is None or saved_version != current_version):
+                raise ValueError(f"Saved ranker is stale at {model_path}. Run exp.refit({split!r}) with the same candidate.")
+            if getattr(ranker, "feature_format_", None) == "csr":
+                predictions = ranker.predict_csr(X)
+            else:
+                # Dense legacy pipelines may require centering; do not pass CSR to them.
+                if legacy_frame is None:
+                    path = tabular_path(self.processed_dir, split)
+                    if not path.is_file():
+                        raise FileNotFoundError(f"Missing legacy Parquet at {path}. Run exp.refit({split!r}) to use CSR.")
+                    legacy_frame = pd.read_parquet(path)
+                    legacy_frame.rename(columns={old: new for old, new in
+                        (("lb_clf", "lb_binary"), ("lb_reg", "lb_count")) if new not in legacy_frame}, inplace=True)
+                    if any(not np.array_equal(legacy_frame[col].to_numpy(), values)
+                           for col, values in labels.items()):
+                        raise ValueError("Legacy Parquet and NPZ labels differ. Run exp.prepare_data() and refit.")
+                predictions = ranker.predict(legacy_frame)
+            metrics = evaluate_predictions(labels, predictions, fit_label)
+            reports[key] = [
+                (product, fit_label, selected, name, split, metric, value)
+                for metric, value in metrics.items()
+            ]
+        return reports
+
+    def _write_metrics(self, rows, report_dir, split):
+        report_dir.mkdir(parents=True, exist_ok=True)
+        results = pd.DataFrame(
+            rows, columns=["product", "label", "objective", "algorithm", "phase", "metric", "value"]
+        )
+        results.to_csv(report_dir / f"{split}_metrics.csv", index=False)
+        return results
 
     def evaluate(self, split=None, *, algorithm=None, objective=None, label=None, candidate=None):
         """Score one split or both splits for a batch of tuned candidates."""
@@ -241,31 +310,9 @@ class Experiment:
             return self._run_batch("evaluate", candidate, split, algorithm, objective, label)
         if split is None:
             split = "test"
-        configurations, report_dir, saved_params, _, fit_version, features = self._evaluation_context(
-            split, algorithm, objective, label
-        )
-        frame = self.dataset[split]
-        rows = []
-        for key in configurations:
-            product, fit_label, selected, name = key
-            model_path = self._evaluation_model_path(key, split)
-            if not model_path.is_file():
-                raise FileNotFoundError(f"Missing ranker at {model_path}. Run exp.refit({split!r}) with the same candidate.")
-            ranker = PurchaseRanker.load(model_path)
-            if (ranker.params_ != saved_params[key] or ranker.ft_cols != features
-                    or getattr(ranker, "fit_data_version_", None) != fit_version):
-                raise ValueError(f"Saved ranker is stale at {model_path}. Run exp.refit({split!r}) with the same candidate.")
-            metrics = evaluate_predictions(frame, ranker.predict(frame), fit_label)
-            rows.extend(
-                (product, fit_label, selected, name, split, metric, value)
-                for metric, value in metrics.items()
-            )
-        report_dir.mkdir(parents=True, exist_ok=True)
-        results = pd.DataFrame(
-            rows, columns=["product", "label", "objective", "algorithm", "phase", "metric", "value"]
-        )
-        results.to_csv(report_dir / f"{split}_metrics.csv", index=False)
-        return results
+        configurations, report_dir, saved_params = self._evaluation_context(split, algorithm, objective, label)
+        reports = self._score_rankers(split, configurations, saved_params)
+        return self._write_metrics([row for rows in reports.values() for row in rows], report_dir, split)
 
     def run(self, *, algorithm=None, objective=None, label=None):
         """Tune and save one parameter bundle for the selected configurations.

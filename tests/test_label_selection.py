@@ -54,10 +54,11 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
     monkeypatch.setattr(experiment_module, "evaluate_predictions", record_evaluation)
     exp = Experiment(ExperimentConfig(n_trials_linear=1), tmp_path)
 
-    save_dataset(exp.processed_dir, {"train": df, "valid": df}, [])
+    validation = df.assign(lb_count=[0, 9, 11])
+    save_dataset(exp.processed_dir, {"train": df, "valid": validation, "test": df}, [])
 
     def load_data():
-        pytest.fail("run() must not load Parquet")
+        pytest.fail("Model operations must not load Parquet")
 
     monkeypatch.setattr(exp, "load_data", load_data)
     for label, expected in (("binary", [0, 1, 1]), ("count", [0, 3, 7])):
@@ -71,10 +72,7 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         assert not list(tmp_path.glob(f"model/258/LINEAR/REGRESSION/{label}/**/*.joblib"))
         assert score_labels == [[0, 1, 1]]
         evaluator = Experiment(exp.config, tmp_path)
-        validation = df.assign(lb_count=[0, 9, 11])
-        monkeypatch.setattr(evaluator, "load_data", lambda: evaluator.dataset.update(
-            train=df, valid=validation, test=df
-        ))
+        monkeypatch.setattr(evaluator, "load_data", load_data)
         with pytest.raises(FileNotFoundError, match="refit"):
             evaluator.evaluate("valid", **candidate)
         evaluator.refit("valid", **candidate)
@@ -87,18 +85,22 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         fresh = Experiment(exp.config, tmp_path)
         load_calls = []
 
-        def load_fresh():
-            load_calls.append(True)
-            fresh.dataset.update(train=df, valid=validation, test=df)
+        original_load = experiment_module.load_model_inputs
 
-        monkeypatch.setattr(fresh, "load_data", load_fresh)
-        fresh.evaluate("valid", **candidate)
-        fresh.evaluate("test", **candidate)
+        def record_load(directory, splits=("train", "valid")):
+            load_calls.append(splits)
+            return original_load(directory, splits)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(experiment_module, "load_model_inputs", record_load)
+            patch.setattr(fresh, "load_data", load_data)
+            fresh.evaluate("valid", **candidate)
+            fresh.evaluate("test", **candidate)
         assert fitted_labels == [expected, expected, expected_test_fit]
         fresh.refit("test", **candidate)
         assert fitted_labels[-2:] == [expected_test_fit] * 2
         assert len(fitted_labels) == 4
-        assert len(load_calls) == 1
+        assert load_calls == [("valid",), ("test",)]
         assert (tmp_path / f"model/258/runs/linear-mse-{label}/test_metrics.csv").is_file()
 
     with pytest.raises(ValueError, match="Logistic"):
