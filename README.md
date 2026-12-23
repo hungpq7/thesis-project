@@ -106,7 +106,7 @@ exp.refit(candidate="new")
 results = exp.evaluate()  # candidate="new" by default
 ```
 
-`evaluate()` defaults to `"new"`; `"all"` handles every tuned candidate. Add `split="test"` to evaluate one phase. Older Recall-only reports are not considered complete.
+`evaluate()` defaults to `"new"`; `"all"` handles every tuned candidate. Add `split="test"` to evaluate one phase. Older Recall-only reports are not considered complete. Evaluation filters match every saved candidate (an omitted label selects both labels if tuned); batch evaluation reports any model files missing from `best_params.csv`.
 
 One table, `<product>/evaluation/metrics.csv`, stores both phases and uses columns `product,label,objective,algorithm,phase,metric,value,q_025,q_975`. CI bounds are empty until bootstrap is run.
 

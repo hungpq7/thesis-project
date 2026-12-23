@@ -72,14 +72,11 @@ class Experiment:
         if not self.dataset:
             self.load_data()
 
-    def _tuning_candidates(self, algorithm, objective, label):
-        budgets = {
-            "linear": (self.config.n_trials_linear, self.config.n_startup_trials_linear),
-            "lightgbm": (self.config.n_trials_lightgbm, self.config.n_startup_trials_lightgbm),
-        }
+    @staticmethod
+    def _validate_candidate_filters(algorithm, objective, label):
         algorithm = algorithm.strip().lower() if algorithm is not None else None
         objective = objective.strip().lower() if objective is not None else None
-        if algorithm is not None and algorithm not in budgets:
+        if algorithm is not None and algorithm not in ("linear", "lightgbm"):
             raise ValueError("algorithm must be 'linear' or 'lightgbm'")
         if objective is not None and objective not in OBJECTIVES:
             raise ValueError("objective must be 'logistic', 'mse', or 'poisson'")
@@ -88,7 +85,14 @@ class Experiment:
             raise ValueError("label must be 'binary' or 'count'")
         if objective == "logistic" and label == "count":
             raise ValueError("Logistic objective requires label='binary'")
+        return algorithm, objective, label
 
+    def _tuning_candidates(self, algorithm, objective, label):
+        algorithm, objective, label = self._validate_candidate_filters(algorithm, objective, label)
+        budgets = {
+            "linear": (self.config.n_trials_linear, self.config.n_startup_trials_linear),
+            "lightgbm": (self.config.n_trials_lightgbm, self.config.n_startup_trials_lightgbm),
+        }
         algorithms = [algorithm] if algorithm is not None else budgets
         selected_objectives = [objective] if objective is not None else OBJECTIVES
         configurations = [
@@ -161,14 +165,41 @@ class Experiment:
 
         if algorithm is None and objective is None and label is None:
             algorithm, objective, label = self.candidate
-        configurations, report_dir, _ = self._tuning_candidates(algorithm, objective, label)
+        algorithm, objective, label = self._validate_candidate_filters(algorithm, objective, label)
         saved_params = load_params(self.params_path)
-        missing = [key for key in configurations if key not in saved_params]
-        if missing:
+        # Evaluation selects existing candidates, not the default label used
+        # when tuning a new configuration. An omitted label is a wildcard.
+        configurations = [
+            key for key in sorted(saved_params)
+            if key[0] == int(self.config.product)
+            and (algorithm is None or key[3] == algorithm)
+            and (objective is None or key[2] == objective)
+            and (label is None or key[1] == label)
+        ]
+        if not configurations:
             raise FileNotFoundError(
-                f"Missing fitted parameters in {self.params_path} for {missing}. Run exp.run() first."
+                f"No matching fitted parameters in {self.params_path} for "
+                f"algorithm={algorithm}, objective={objective}, label={label}. Run exp.run() first."
             )
-        return configurations, report_dir, saved_params
+        return configurations, self.report_dir, saved_params
+
+    def _check_evaluation_models(self, saved_params, phases):
+        """Do not silently omit saved rankers that have no parameter record."""
+        missing = []
+        for path in sorted(self.model_dir.glob("*.joblib")):
+            parts = path.stem.split("_")
+            if len(parts) != 4:
+                continue
+            algorithm, label, objective, phase = parts
+            if (phase not in phases or algorithm not in ("linear", "lightgbm")
+                    or label not in ("binary", "count") or objective not in OBJECTIVES):
+                continue
+            key = (int(self.config.product), label, objective, algorithm)
+            if key not in saved_params:
+                missing.append(path.name)
+        if missing:
+            raise ValueError(f"Saved rankers missing from {self.params_path}: {', '.join(missing)}. "
+                             "Restore the matching parameter records before batch evaluation.")
 
     def _evaluation_model_path(self, key, split):
         _, label, objective, algorithm = key
@@ -184,6 +215,8 @@ class Experiment:
         phases = (split,) if split is not None else ("valid", "test")
 
         saved_params = load_params(self.params_path)
+        if method == "evaluate":
+            self._check_evaluation_models(saved_params, phases)
         results = {}
         selected = {}
         complete = complete_report_keys(read_metrics(self.metrics_path))
@@ -418,8 +451,10 @@ class Experiment:
             if any(value is not None for value in (algorithm, objective, label)):
                 raise ValueError("Batch candidate mode takes no individual filters")
             params = load_params(self.params_path)
+            phases = (split,) if split else ("valid", "test")
+            self._check_evaluation_models(params, phases)
             keys = [key for key in sorted(params) if key[0] == int(self.config.product)]
-            for phase in ((split,) if split else ("valid", "test")):
+            for phase in phases:
                 self._bootstrap_phase(phase, keys, params, n_resamples, candidate == "new")
         else:
             split = split or "test"
