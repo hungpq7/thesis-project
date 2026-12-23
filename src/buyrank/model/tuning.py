@@ -27,7 +27,7 @@ def suggest_params(trial, algorithm):
     return params
 
 
-def tune_ranker(df_train, df_valid, objective, algorithm, n_trials, random_state=DEFAULT_RANDOM_STATE, *, n_startup_trials=None, label=None):
+def tune_ranker(df_train, df_valid, objective, algorithm, n_trials, random_state=DEFAULT_RANDOM_STATE, *, label, n_startup_trials=None):
     """Compatibility wrapper for callers providing DataFrames."""
     features = [col for col in df_train if col.startswith("ft_")]
     binary_col = "lb_binary" if "lb_binary" in df_valid else "lb_clf"
@@ -41,7 +41,7 @@ def tune_ranker(df_train, df_valid, objective, algorithm, n_trials, random_state
 
 def tune_ranker_csr(X_train, y_train, X_valid, y_valid_binary, features,
                     objective, algorithm, n_trials, random_state=DEFAULT_RANDOM_STATE, *,
-                    n_startup_trials=None, label=None, fitted_scaler=None):
+                    label, n_startup_trials=None, fitted_scaler=None):
     # Standalone callers can pass raw matrices; preserve their inputs.
     if algorithm == "LINEAR" and fitted_scaler is None:
         fitted_scaler, X_train, X_valid = scale_linear_inputs(X_train, X_valid)

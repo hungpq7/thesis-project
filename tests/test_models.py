@@ -14,12 +14,13 @@ def test_ranker_roundtrip(tmp_path, algorithm, objective):
                         "lb_binary": [0, 0, 1, 0, 1, 1] * 8,
                         "lb_count": [0, 0, 1, 0, 2, 3] * 8})
     params = {"n_jobs": 2, "n_estimators": 5} if algorithm == "LIGHTGBM" else {"lambda_l2": 1.0}
-    ranker = PurchaseRanker(objective, algorithm, ["ft_a"]).fit(data, params)
+    label = "binary" if objective == "CLASSIFICATION" else "count"
+    ranker = PurchaseRanker(objective, algorithm, ["ft_a"]).fit(data, params, label=label)
     scores = ranker.predict(data)
     X = _to_csr(data, ["ft_a"])
     before = X.copy()
     csr_ranker = PurchaseRanker(objective, algorithm, ["ft_a"]).fit_csr(
-        X, {"lb_binary": data["lb_binary"].to_numpy(), "lb_count": data["lb_count"].to_numpy()}, params
+        X, {"lb_binary": data["lb_binary"].to_numpy(), "lb_count": data["lb_count"].to_numpy()}, params, label=label
     )
     np.testing.assert_allclose(csr_ranker.predict_csr(X), scores)
     np.testing.assert_array_equal(X.data, before.data)
@@ -31,7 +32,7 @@ def test_ranker_roundtrip(tmp_path, algorithm, objective):
 def test_linear_scaler_preserves_input_and_reuses_fit_statistics(tmp_path):
     frame = pd.DataFrame({"ft_a": [0, 2, 4, 6], "lb_binary": [0, 1, 0, 1], "lb_count": [0, 2, 0, 3]})
     original = frame.copy()
-    ranker = PurchaseRanker("REGRESSION", "LINEAR", ["ft_a"]).fit(frame)
+    ranker = PurchaseRanker("REGRESSION", "LINEAR", ["ft_a"]).fit(frame, label="count")
     scaler = ranker.model_.named_steps["scaler"]
     assert scaler.copy is True
     assert scaler.with_mean is False
@@ -80,8 +81,9 @@ def test_prescaled_linear_matches_pipeline_and_saved_predictions(tmp_path, objec
     validation = data.assign(ft_a=data.ft_a * 3, ft_b=data.ft_b * 2)
     X_train = _to_csr(data, features)
     X_valid = _to_csr(validation, features)
+    label = "binary" if objective == "CLASSIFICATION" else "count"
     baseline = PurchaseRanker(objective, "LINEAR", features).fit_csr(
-        X_train, data, {"lambda_l2": 0.5, "pos_weight": 3}
+        X_train, data, {"lambda_l2": 0.5, "pos_weight": 3}, label=label
     )
     expected = baseline.predict_csr(X_valid)
     scaler, X_train_scaled, X_valid_scaled = scale_linear_inputs(
@@ -92,7 +94,7 @@ def test_prescaled_linear_matches_pipeline_and_saved_predictions(tmp_path, objec
     np.testing.assert_allclose(scaler.scale_, data[features].std(ddof=0))
     before = X_train_scaled.copy()
     ranker = PurchaseRanker(objective, "LINEAR", features).fit_csr(
-        X_train_scaled, data, {"lambda_l2": 0.5, "pos_weight": 3}, fitted_scaler=scaler
+        X_train_scaled, data, {"lambda_l2": 0.5, "pos_weight": 3}, label=label, fitted_scaler=scaler
     )
     np.testing.assert_allclose(ranker.predict_scaled_csr(X_valid_scaled), expected)
     np.testing.assert_array_equal(X_train_scaled.data, before.data)
@@ -102,3 +104,30 @@ def test_prescaled_linear_matches_pipeline_and_saved_predictions(tmp_path, objec
     np.testing.assert_allclose(reloaded.predict_csr(raw_valid), expected)
     np.testing.assert_array_equal(raw_valid.data, raw_before.data)
     np.testing.assert_allclose(reloaded.predict(validation), expected)
+
+
+def test_logistic_count_uses_estimator_classes_without_label_restriction(tmp_path):
+    frame = pd.DataFrame({"ft_a": [0, 1, 2, 3, 4, 5] * 6,
+                          "lb_binary": [0, 0, 1, 0, 1, 1] * 6,
+                          "lb_count": [0, 0, 1, 0, 2, 3] * 6})
+    X = _to_csr(frame, ["ft_a"])
+    ranker = PurchaseRanker("CLASSIFICATION", "LINEAR", ["ft_a"]).fit_csr(X, frame, label="count")
+    np.testing.assert_array_equal(ranker.model_.classes_, [0, 1, 2, 3])
+    expected = ranker.model_.predict_proba(X) @ ranker.model_.classes_
+    np.testing.assert_allclose(ranker.predict_csr(X), expected)
+    reloaded = PurchaseRanker.load(ranker.save(tmp_path / "logistic_count.joblib"))
+    np.testing.assert_allclose(reloaded.predict(frame), expected)
+
+
+def test_model_decides_if_target_is_supported(monkeypatch):
+    frame = pd.DataFrame({"ft_a": [0, 1, 2], "lb_binary": [0, 1, 1], "lb_count": [0, 2, 3]})
+
+    class RejectingEstimator:
+        def fit(self, X, y, **kwargs):
+            np.testing.assert_array_equal(y, frame.lb_count)
+            raise RuntimeError("estimator rejects target")
+
+    monkeypatch.setattr(PurchaseRanker, "_build_lightgbm", lambda self, params: RejectingEstimator())
+    ranker = PurchaseRanker("CLASSIFICATION", "LIGHTGBM", ["ft_a"])
+    with pytest.raises(RuntimeError, match="estimator rejects target"):
+        ranker.fit(frame, label="count")

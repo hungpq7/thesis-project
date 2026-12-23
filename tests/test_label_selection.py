@@ -103,9 +103,6 @@ def test_fit_and_evaluation_use_separate_labels(tmp_path, monkeypatch):
         assert load_calls == [("valid",), ("test",)]
         assert fresh.metrics_path.is_file()
 
-    with pytest.raises(ValueError, match="Logistic"):
-        exp.run(algorithm="linear", objective="logistic", label="count")
-
 
 def test_load_legacy_label_columns(tmp_path):
     for split in ("train", "valid", "test"):
@@ -164,6 +161,7 @@ def test_run_reuses_npz_matrices_across_algorithms_and_trials(tmp_path, monkeypa
             assert isspmatrix_csr(X)
             train_matrices.append(X)
             train_values.append(X.toarray())
+            self.classes_ = np.unique(y)
             self.fitted_ = True
             return self
 
@@ -176,27 +174,34 @@ def test_run_reuses_npz_matrices_across_algorithms_and_trials(tmp_path, monkeypa
         def predict_proba(self, X):
             import numpy as np
             p = self.predict(X) / 2
-            return np.column_stack([1 - p, p])
+            probs = np.zeros((len(p), len(self.classes_)))
+            probs[:, 0], probs[:, -1] = 1 - p, p
+            return probs
 
     monkeypatch.setattr(PurchaseRanker, "_build_linear", lambda self, params: Pipeline([
         ("scaler", StandardScaler(with_mean=False)), ("estimator", Estimator())
     ]))
     monkeypatch.setattr(PurchaseRanker, "_build_lightgbm", lambda self, params: Estimator())
     best_params = exp.run()
-    assert len(best_params) == 6
-    assert len(train_matrices) == len(valid_matrices) == 12
+    assert set(best_params) == {
+        (258, label, objective, algorithm)
+        for algorithm in ("linear", "lightgbm")
+        for objective in ("logistic", "mse", "poisson")
+        for label in ("binary", "count")
+    }
+    assert len(train_matrices) == len(valid_matrices) == 24
     assert all(X is train_matrices[0] for X in train_matrices)
     assert all(X is valid_matrices[0] for X in valid_matrices)
     assert len(calls) == 1
     raw = df[["ft_b", "ft_a"]].to_numpy()
     scaled = raw / raw.std(axis=0)
-    for observed in train_values[:6] + valid_values[:6]:
+    for observed in train_values[:12] + valid_values[:12]:
         np.testing.assert_allclose(observed, raw)
-    for observed in train_values[6:] + valid_values[6:]:
+    for observed in train_values[12:] + valid_values[12:]:
         np.testing.assert_allclose(observed, scaled)
     assert not exp.dataset
     monkeypatch.setattr(PurchaseRanker, "save", lambda self, path: path)
     exp.train()
-    assert len(exp.models) == 6
+    assert len(exp.models) == 12
     assert len(calls) == 2
     assert not exp.dataset

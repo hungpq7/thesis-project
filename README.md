@@ -80,7 +80,9 @@ best_params = exp.run(**candidate)
 ```
 
 - Algorithms: `linear`, `lightgbm`.
-- Objectives: `logistic` (binary), `mse` and `poisson` (binary or count; default count).
+- Labels: `binary`, `count`.
+- Objectives: `logistic`, `mse`, `poisson`.
+- The three filters are independent. Omitting a filter selects all of its values (12 combinations if none are specified). Unsupported combinations fail at the estimator; specify the candidates you want. Low-level `PurchaseRanker.fit` and `tune_ranker` require an explicit label. Classifier scores are the expected numeric class label (identical to the positive-class probability for 0/1 labels).
 - Linear and LightGBM: 30 trials each (10 startup + 20 TPE).
 - Optimize validation Recall@20% using `lb_binary`.
 

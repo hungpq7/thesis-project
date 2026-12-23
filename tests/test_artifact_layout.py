@@ -25,7 +25,7 @@ def test_migrate_legacy_product_artifacts_without_overwrite(tmp_path):
     other = (259, "count", "mse", "linear")
     params = {"lambda_l2": 1.0}
     save_params(tmp_path / "model" / "best_params.csv", {key: params, other: params}, {key: 2.0})
-    ranker = PurchaseRanker("REGRESSION", "LINEAR", ["ft_a"]).fit(frame, params)
+    ranker = PurchaseRanker("REGRESSION", "LINEAR", ["ft_a"]).fit(frame, params, label="count")
     ranker.fit_data_version_ = model_input_version(old_splits, "train")
     old_path = old_models / "LINEAR" / "REGRESSION" / "count" / "valid" / "ranker.joblib"
     ranker.save(old_path)

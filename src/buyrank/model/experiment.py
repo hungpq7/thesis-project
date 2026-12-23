@@ -83,8 +83,6 @@ class Experiment:
 
         if label is not None and label not in ("binary", "count"):
             raise ValueError("label must be 'binary' or 'count'")
-        if objective == "logistic" and label == "count":
-            raise ValueError("Logistic objective requires label='binary'")
         return algorithm, objective, label
 
     def _tuning_candidates(self, algorithm, objective, label):
@@ -95,11 +93,12 @@ class Experiment:
         }
         algorithms = [algorithm] if algorithm is not None else budgets
         selected_objectives = [objective] if objective is not None else OBJECTIVES
+        selected_labels = [label] if label is not None else ("binary", "count")
         configurations = [
-            (int(self.config.product), label or ("binary" if selected == "logistic" else "count"), selected, name)
+            (int(self.config.product), selected_label, selected, name)
             for name in algorithms
             for selected in selected_objectives
-            if label != "count" or selected != "logistic"
+            for selected_label in selected_labels
         ]
         return configurations, self.report_dir, budgets
 
@@ -501,6 +500,6 @@ class Experiment:
     def run(self, *, algorithm=None, objective=None, label=None):
         """Tune and save one parameter bundle for the selected configurations.
 
-        Example: run(algorithm="linear", objective="poisson").
+        Example: run(algorithm="linear", objective="poisson", label="binary").
         """
         return self.tune(algorithm=algorithm, objective=objective, label=label)

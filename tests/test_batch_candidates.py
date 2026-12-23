@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from buyrank import ExperimentConfig
 from buyrank.model import Experiment
@@ -59,35 +60,41 @@ def test_batch_processes_tuned_candidates_and_repairs_incomplete_outputs(tmp_pat
     assert exp.evaluate(candidate="new") == {}
 
 
-def test_evaluation_uses_all_eight_saved_candidates(tmp_path):
+@pytest.mark.parametrize("all_combinations", [False, True])
+def test_evaluation_uses_all_saved_candidates(tmp_path, all_combinations):
     exp = Experiment(ExperimentConfig(), tmp_path)
-    frame = pd.DataFrame({"ft_a": range(24), "lb_binary": [0, 1] * 12, "lb_count": [0, 2] * 12})
+    # Binary-valued counts let every estimator fit all twelve combinations.
+    positive_count = 1 if all_combinations else 2
+    frame = pd.DataFrame({"ft_a": range(24), "lb_binary": [0, 1] * 12,
+                          "lb_count": [0, positive_count] * 12})
     save_dataset(exp.processed_dir, {phase: frame for phase in ("train", "valid", "test")}, [])
+    variants = ([(label, objective) for label in ("binary", "count")
+                 for objective in ("logistic", "mse", "poisson")] if all_combinations
+                else [("binary", "logistic"), ("count", "mse"), ("count", "poisson"), ("binary", "poisson")])
     keys = [(258, label, objective, algorithm)
-            for algorithm in ("linear", "lightgbm")
-            for label, objective in (("binary", "logistic"), ("count", "mse"),
-                                     ("count", "poisson"), ("binary", "poisson"))]
+            for algorithm in ("linear", "lightgbm") for label, objective in variants]
     params = {key: ({"lambda_l2": 1.0} if key[3] == "linear"
                     else {"n_jobs": 2, "n_estimators": 3, "min_child_samples": 1}) for key in keys}
     save_params(exp.params_path, params)
     exp.refit(candidate="all")
-    assert len(list(exp.model_dir.glob("*.joblib"))) == 16
+    assert len(list(exp.model_dir.glob("*.joblib"))) == len(keys) * 2
     # Omitted label must include both Poisson variants.
     metrics = exp.evaluate("valid", algorithm="linear")
-    assert len(metrics) == 44
+    assert len(metrics) == len(variants) * 11
+    if all_combinations:
+        explicit = exp.evaluate("test", algorithm="linear", objective="logistic", label="count")
+        assert len(explicit) == 11
     result = exp.bootstrap_eval(split="test", objective="poisson", n_resamples=5)
     assert len(result["metrics"].query("phase == 'test' and objective == 'poisson'")) == 44
     exp.evaluate()
     result = exp.bootstrap_eval(n_resamples=5)
-    assert len(result["metrics"]) == 176
-    assert len(list((exp.report_dir / "replicates").glob("*.csv"))) == 16
+    assert len(result["metrics"]) == len(keys) * 2 * 11
+    assert len(list((exp.report_dir / "replicates").glob("*.csv"))) == len(keys) * 2
     assert set(result["metrics"][["product", "label", "objective", "algorithm"]]
                .drop_duplicates().itertuples(index=False, name=None)) == set(keys)
 
 
 def test_batch_evaluation_reports_rankers_missing_from_params(tmp_path):
-    import pytest
-
     exp = Experiment(ExperimentConfig(), tmp_path)
     exp.model_dir.mkdir(parents=True)
     path = exp.model_dir / "linear_binary_poisson_test.joblib"

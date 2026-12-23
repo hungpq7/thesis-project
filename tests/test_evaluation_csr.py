@@ -33,7 +33,7 @@ def test_evaluate_csr_and_legacy_rankers(tmp_path, monkeypatch, legacy):
     else:
         ranker = PurchaseRanker("REGRESSION", "LINEAR", ["ft_a"])
         if legacy == "csr":
-            ranker.fit(train, params)
+            ranker.fit(train, params, label="count")
         else:
             ranker.model_ = Pipeline([("scaler", StandardScaler()), ("estimator", Ridge())])
             ranker.model_.fit(train[["ft_a"]], train["lb_count"])

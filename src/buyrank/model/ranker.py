@@ -91,14 +91,14 @@ class PurchaseRanker:
             ("estimator", estimator),
         ])
 
-    def fit(self, df_train, params=None, *, label=None):
+    def fit(self, df_train, params=None, *, label):
         return self.fit_csr(_to_csr(df_train, self.ft_cols), df_train, params, label=label)
 
     def _validate_csr(self, X):
         if not isspmatrix_csr(X) or X.shape[1] != len(self.ft_cols):
             raise ValueError("Expected CSR matrix matching ft_cols")
 
-    def fit_csr(self, X, labels, params=None, *, label=None, fitted_scaler=None):
+    def fit_csr(self, X, labels, params=None, *, label, fitted_scaler=None):
         """Fit raw CSR, or pre-scaled CSR with its already fitted Linear scaler."""
         self._validate_csr(X)
         if fitted_scaler is not None and self.algorithm != "LINEAR":
@@ -111,12 +111,8 @@ class PurchaseRanker:
         if "objective" in model_params:
             raise ValueError("Set objective through PurchaseRanker.__init__")
 
-        if label is None:
-            label = "binary" if self.objective == "CLASSIFICATION" else "count"
         if label not in ("binary", "count"):
             raise ValueError("label must be 'binary' or 'count'")
-        if self.objective == "CLASSIFICATION" and label == "count":
-            raise ValueError("Logistic loss requires label='binary'")
         label_col = self.lb_binary_col if label == "binary" else self.lb_count_col
         if label_col not in labels:
             legacy = {"lb_binary": "lb_clf", "lb_count": "lb_reg"}
@@ -127,15 +123,11 @@ class PurchaseRanker:
 
         if not np.isfinite(y).all():
             raise ValueError(f"{label_col} contains missing or infinite values")
-        if self.objective == "CLASSIFICATION":
-            if not np.isin(y, [0, 1]).all() or np.unique(y).size != 2:
-                raise ValueError("Classification requires both binary classes 0 and 1")
-        elif label == "binary" and not np.isin(y, [0, 1]).all():
+        if label == "binary" and not np.isin(y, [0, 1]).all():
             raise ValueError("Binary labels must be 0 or 1")
-        elif (y < 0).any() or (y != np.floor(y)).any():
+        if label == "count" and ((y < 0).any() or (y != np.floor(y)).any()):
             raise ValueError("Count labels must be nonnegative integers")
-        elif self.objective == "POISSON" and not (y > 0).any():
-            raise ValueError("Poisson requires at least one positive count")
+        # The estimator decides whether it supports the supplied target.
 
         sample_weight = np.where(y > 0, pos_weight, 1.0)
 
@@ -183,7 +175,9 @@ class PurchaseRanker:
     def _predict(self, X, model=None):
         model = self.model_ if model is None else model
         if self.objective == "CLASSIFICATION":
-            return model.predict_proba(X)[:, 1]
+            # Expected numeric target; for classes [0, 1] this is P(y=1).
+            # Do not assume a classifier trained on count has only two classes.
+            return model.predict_proba(X) @ np.asarray(model.classes_, dtype=float)
         return model.predict(X)
 
     def save(self, path):
