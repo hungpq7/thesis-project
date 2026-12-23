@@ -103,10 +103,10 @@ Batch mode:
 
 ```python
 exp.refit(candidate="new")
-results = exp.evaluate(candidate="new")
+results = exp.evaluate()  # candidate="new" by default
 ```
 
-`"new"` handles missing rankers or metric reports; `"all"` handles every tuned candidate for the product. Older Recall-only reports are not considered complete.
+`evaluate()` defaults to `"new"`; `"all"` handles every tuned candidate. Add `split="test"` to evaluate one phase. Older Recall-only reports are not considered complete.
 
 One table, `<product>/evaluation/metrics.csv`, stores both phases and uses columns `product,label,objective,algorithm,phase,metric,value,q_025,q_975`. CI bounds are empty until bootstrap is run.
 
@@ -119,7 +119,7 @@ Split denominators are saved in `<product>/splits/split_summary.csv` (`n_rows,n_
 ### 6. Bootstrap evaluation
 
 ```python
-exp.bootstrap_eval(candidate="new", n_resamples=2000)
+exp.bootstrap_eval()  # candidate="new", n_resamples=2000 by default
 # Or bootstrap all tuned candidates again:
 # exp.bootstrap_eval(candidate="all", n_resamples=2000)
 ```

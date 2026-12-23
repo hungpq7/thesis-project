@@ -185,7 +185,7 @@ def test_aggregate_bootstrap_reuses_saved_samples_and_invalidates_refitted_model
     with monkeypatch.context() as patch:
         patch.setattr(exp, "_ranker_predictions", no_predict)
         result = exp.aggregate_bootstrap()
-        exp.bootstrap_eval(candidate="new", split="test", n_resamples=30)
+        exp.bootstrap_eval(split="test", n_resamples=30)
     metrics, pairwise = result["metrics"], result["pairwise"]
     assert len(metrics) == 44
     assert metrics.loc[metrics.phase == "valid", ["q_025", "q_975"]].isna().all().all()
@@ -224,7 +224,7 @@ def test_batch_bootstrap_all_pairs_include_label_specific_metrics(tmp_path):
             (258, "count", "mse", "linear")]
     save_params(exp.params_path, {key: {"lambda_l2": 1.0} for key in keys})
     exp.refit(candidate="all")
-    result = exp.bootstrap_eval(candidate="all", n_resamples=10)
+    result = exp.bootstrap_eval(n_resamples=10)
     pairs = result["pairwise"]
     assert len(list((exp.report_dir / "replicates").glob("*.csv"))) == 6
     assert len(result["metrics"]) == 66

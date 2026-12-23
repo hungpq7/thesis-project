@@ -177,8 +177,11 @@ class Experiment:
     def _run_batch(self, method, candidate, split, algorithm, objective, label):
         if candidate not in ("all", "new"):
             raise ValueError("candidate must be 'all' or 'new'")
-        if any(value is not None for value in (split, algorithm, objective, label)):
-            raise ValueError("Batch candidate mode runs both splits and takes no individual filters")
+        if any(value is not None for value in (algorithm, objective, label)):
+            raise ValueError("Batch candidate mode takes no individual filters")
+        if split is not None and (method != "evaluate" or split not in ("valid", "test")):
+            raise ValueError("Only batch evaluation can select a valid or test split")
+        phases = (split,) if split is not None else ("valid", "test")
 
         saved_params = load_params(self.params_path)
         results = {}
@@ -187,7 +190,6 @@ class Experiment:
         for key in sorted(saved_params):
             if key[0] != int(self.config.product):
                 continue
-            phases = ("valid", "test")
             missing_models = {phase for phase in phases if not self._evaluation_model_path(key, phase).is_file()}
             missing_reports = any((*key, phase) not in complete for phase in phases)
             if candidate == "new" and not (missing_models or missing_reports):
@@ -196,7 +198,7 @@ class Experiment:
             selected[key] = missing_models
 
         # Load one split at a time and reuse it across all selected candidates.
-        for phase in ("valid", "test"):
+        for phase in phases:
             keys = [key for key, missing in selected.items()
                     if method != "refit" or candidate == "all" or phase in missing]
             if not keys:
@@ -296,8 +298,10 @@ class Experiment:
             ]
         return reports
 
-    def evaluate(self, split=None, *, algorithm=None, objective=None, label=None, candidate=None):
-        """Score one split or both splits for a batch of tuned candidates."""
+    def evaluate(self, split=None, *, algorithm=None, objective=None, label=None, candidate="new"):
+        """Score new candidates by default, or explicitly selected configurations."""
+        if candidate == "new" and any(value is not None for value in (algorithm, objective, label)):
+            candidate = None  # Preserve the explicit single-candidate evaluation path.
         if candidate is not None:
             return self._run_batch("evaluate", candidate, split, algorithm, objective, label)
         if split is None:
@@ -360,12 +364,12 @@ class Experiment:
             bs_reports.save_replicates(self, key, phase, params[key], samples, len(scores))
 
     def bootstrap_eval(self, candidate_a=None, candidate_b=None, *, split=None, split_b=None,
-                       algorithm=None, objective=None, label=None, candidate=None,
+                       algorithm=None, objective=None, label=None, candidate="new",
                        n_resamples=2000, confidence=0.95, random_state=None):
         """Save per-candidate replicates and aggregate 95% percentile CIs.
 
-        candidate="all" or "new" processes tuned candidates in both phases
-        (or one named split). A specific candidate uses the evaluate filters.
+        candidate="new" (default) or "all" processes tuned candidates in both
+        phases (or one named split). A specific candidate uses the evaluate filters.
         """
         if not isinstance(n_resamples, (int, np.integer)) or n_resamples < 1:
             raise ValueError("n_resamples must be a positive integer")
@@ -377,7 +381,7 @@ class Experiment:
             raise ValueError("split must be valid or test")
 
         if candidate_a is not None:
-            if any(value is not None for value in (algorithm, objective, label, candidate)):
+            if candidate not in (None, "new") or any(value is not None for value in (algorithm, objective, label)):
                 raise ValueError("Use either candidate dictionaries or evaluation filters")
             split = split or "test"
             split_b = split if split_b is None else split_b
@@ -406,6 +410,8 @@ class Experiment:
 
         if candidate_b is not None or split_b is not None:
             raise ValueError("Specify candidate_a for an explicit pair")
+        if candidate == "new" and any(value is not None for value in (algorithm, objective, label)):
+            candidate = None  # Preserve explicitly filtered bootstrap calls.
         if candidate is not None:
             if candidate not in ("all", "new"):
                 raise ValueError("candidate must be 'all' or 'new'")

@@ -32,12 +32,12 @@ def test_batch_processes_tuned_candidates_and_repairs_incomplete_outputs(tmp_pat
     calls.clear()
     assert set(models) == {key, binary}
     assert set(models[key]) == {"valid", "test"}
-    results = exp.evaluate(candidate="all")
+    results = exp.evaluate()
     assert calls == [("valid",), ("test",)]
     assert not exp.dataset
     assert set(results) == {key, binary}
     assert set(results[key]) == {"valid", "test"}
-    assert exp.evaluate(candidate="new") == {}
+    assert exp.evaluate() == {}
 
     metrics = pd.read_csv(exp.metrics_path)
     assert len(metrics) == 44
@@ -47,7 +47,8 @@ def test_batch_processes_tuned_candidates_and_repairs_incomplete_outputs(tmp_pat
     incomplete = (metrics.label == "count") & (metrics.phase == "valid") & (metrics.metric == "r2")
     metrics.loc[~incomplete].to_csv(exp.metrics_path, index=False)
     assert exp.refit(candidate="new") == {key: {}}
-    assert set(exp.evaluate(candidate="new")) == {key}
+    assert set(exp.evaluate(split="valid")[key]) == {"valid"}
+    assert exp.evaluate() == {}
 
     models[key]["test"].unlink()
     assert set(exp.refit(candidate="new")[key]) == {"test"}
