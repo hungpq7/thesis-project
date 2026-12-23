@@ -33,12 +33,10 @@ def test_batch_processes_tuned_candidates_and_repairs_incomplete_outputs(tmp_pat
     calls.clear()
     assert set(models) == {key, binary}
     assert set(models[key]) == {"valid", "test"}
-    results = exp.evaluate()
+    assert exp.evaluate() is None
     assert calls == [("valid",), ("test",)]
     assert not exp.dataset
-    assert set(results) == {key, binary}
-    assert set(results[key]) == {"valid", "test"}
-    assert exp.evaluate() == {}
+    assert exp.evaluate() is None
 
     metrics = pd.read_csv(exp.metrics_path)
     assert len(metrics) == 44
@@ -48,16 +46,18 @@ def test_batch_processes_tuned_candidates_and_repairs_incomplete_outputs(tmp_pat
     incomplete = (metrics.label == "count") & (metrics.phase == "valid") & (metrics.metric == "r2")
     metrics.loc[~incomplete].to_csv(exp.metrics_path, index=False)
     assert exp.refit(candidate="new") == {key: {}}
-    assert set(exp.evaluate(split="valid")[key]) == {"valid"}
-    assert exp.evaluate() == {}
+    assert exp.evaluate(split="valid") is None
+    assert len(pd.read_csv(exp.metrics_path)) == 44
+    assert exp.evaluate() is None
 
     models[key]["test"].unlink()
     assert set(exp.refit(candidate="new")[key]) == {"test"}
     remaining = pd.read_csv(exp.metrics_path)
     assert not ((remaining.label == "count") & (remaining.phase == "test")).any()
     assert len(remaining) == 33
-    assert set(exp.evaluate(candidate="new")[key]) == {"valid", "test"}
-    assert exp.evaluate(candidate="new") == {}
+    assert exp.evaluate(candidate="new") is None
+    assert len(pd.read_csv(exp.metrics_path)) == 44
+    assert exp.evaluate(candidate="new") is None
 
 
 @pytest.mark.parametrize("all_combinations", [False, True])
@@ -79,15 +79,19 @@ def test_evaluation_uses_all_saved_candidates(tmp_path, all_combinations):
     exp.refit(candidate="all")
     assert len(list(exp.model_dir.glob("*.joblib"))) == len(keys) * 2
     # Omitted label must include both Poisson variants.
-    metrics = exp.evaluate("valid", algorithm="linear")
+    assert exp.evaluate("valid", algorithm="linear") is None
+    metrics = pd.read_csv(exp.metrics_path)
     assert len(metrics) == len(variants) * 11
     if all_combinations:
-        explicit = exp.evaluate("test", algorithm="linear", objective="logistic", label="count")
+        assert exp.evaluate("test", algorithm="linear", objective="logistic", label="count") is None
+        explicit = pd.read_csv(exp.metrics_path).query("phase == 'test' and algorithm == 'linear' and objective == 'logistic' and label == 'count'")
         assert len(explicit) == 11
-    result = exp.bootstrap_eval(split="test", objective="poisson", n_resamples=5)
+    assert exp.bootstrap_eval(split="test", objective="poisson", n_resamples=5) is None
+    result = {"metrics": pd.read_csv(exp.metrics_path)}
     assert len(result["metrics"].query("phase == 'test' and objective == 'poisson'")) == 44
     exp.evaluate()
-    result = exp.bootstrap_eval(n_resamples=5)
+    assert exp.bootstrap_eval(n_resamples=5) is None
+    result = {"metrics": pd.read_csv(exp.metrics_path)}
     assert len(result["metrics"]) == len(keys) * 2 * 11
     assert len(list((exp.report_dir / "replicates").glob("*.csv"))) == len(keys) * 2
     assert set(result["metrics"][["product", "label", "objective", "algorithm"]]

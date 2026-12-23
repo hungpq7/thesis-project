@@ -12,7 +12,7 @@ from .metrics import evaluate_predictions
 from .bootstrap import paired_bootstrap_recall, bootstrap_metric_replicates
 from . import bootstrap_reports as bs_reports
 from .params import load_params, save_params
-from .reports import GROUP_FIELDS, read_metrics, upsert_metrics, complete_report_keys, invalidate_metrics
+from .reports import read_metrics, upsert_metrics, complete_report_keys, invalidate_metrics
 from .artifacts import migrate_product_artifacts
 
 
@@ -242,10 +242,8 @@ class Experiment:
             else:
                 reports = self._score_rankers(phase, keys, saved_params)
                 # Upsert the whole phase once, preserving every other candidate/phase.
-                published = self._publish_metrics([row for rows in reports.values() for row in rows])
-                for key, group in published.groupby(GROUP_FIELDS, sort=False):
-                    results[key[:4]][phase] = group.reset_index(drop=True)
-        return results
+                self._publish_metrics([row for rows in reports.values() for row in rows])
+        return results if method == "refit" else None
 
     def _fit_rankers(self, split, configurations, saved_params):
         self.dataset = {}
@@ -331,7 +329,7 @@ class Experiment:
         return reports
 
     def evaluate(self, split=None, *, algorithm=None, objective=None, label=None, candidate="new"):
-        """Score new candidates by default, or explicitly selected configurations."""
+        """Score selected candidates and save metrics; return None."""
         if candidate == "new" and any(value is not None for value in (algorithm, objective, label)):
             candidate = None  # Preserve the explicit single-candidate evaluation path.
         if candidate is not None:
@@ -340,7 +338,7 @@ class Experiment:
             split = "test"
         configurations, report_dir, saved_params = self._evaluation_context(split, algorithm, objective, label)
         reports = self._score_rankers(split, configurations, saved_params)
-        return self._publish_metrics([row for rows in reports.values() for row in rows])
+        self._publish_metrics([row for rows in reports.values() for row in rows])
 
     def _bootstrap_candidate(self, split, candidate):
         if not isinstance(candidate, dict) or set(candidate) != {"algorithm", "objective", "label"}:
@@ -366,13 +364,8 @@ class Experiment:
         return None
 
     def _publish_metrics(self, rows):
-        incoming = upsert_metrics(self.metrics_path, rows)
-        refreshed = self._refresh_bootstrap_reports()
-        if refreshed is None:
-            return incoming
-        keys = set(incoming[GROUP_FIELDS].itertuples(index=False, name=None))
-        metrics = refreshed["metrics"]
-        return metrics.loc[[key in keys for key in metrics[GROUP_FIELDS].itertuples(index=False, name=None)]].reset_index(drop=True)
+        upsert_metrics(self.metrics_path, rows)
+        self._refresh_bootstrap_reports()
 
     def aggregate_bootstrap(self):
         """Recompute both CSV reports from saved replicates, without prediction."""
@@ -398,7 +391,7 @@ class Experiment:
     def bootstrap_eval(self, candidate_a=None, candidate_b=None, *, split=None, split_b=None,
                        algorithm=None, objective=None, label=None, candidate="new",
                        n_resamples=2000, confidence=0.95, random_state=None):
-        """Save per-candidate replicates and aggregate 95% percentile CIs.
+        """Save per-candidate replicates and aggregate 95% percentile CIs; return None.
 
         candidate="new" (default) or "all" processes tuned candidates in both
         phases (or one named split). A specific candidate uses the evaluate filters.
@@ -418,27 +411,15 @@ class Experiment:
             split = split or "test"
             split_b = split if split_b is None else split_b
             if split_b != split:
-                return self._bootstrap_temporal(candidate_a, candidate_b or candidate_a, split, split_b, n_resamples)
+                self._bootstrap_temporal(candidate_a, candidate_b or candidate_a, split, split_b, n_resamples)
+                return
             if candidate_b is None:
                 raise ValueError("Specify candidate_b to compare two models on the same split")
             key_a, params = self._bootstrap_candidate(split, candidate_a)
             key_b, _ = self._bootstrap_candidate(split_b, candidate_b)
             self._bootstrap_phase(split, list(dict.fromkeys((key_a, key_b))), params, n_resamples, True)
-            pairwise = self.aggregate_bootstrap()["pairwise"]
-            # The file keeps one canonical orientation; explicit comparisons return B minus A.
-            def select(a, b):
-                mask = np.ones(len(pairwise), dtype=bool)
-                for col, value in bs_reports.pair_metadata((*a, split), (*b, split)).items():
-                    mask &= pairwise[col].eq(value).to_numpy()
-                return pairwise.loc[mask].copy()
-            selected = select(key_a, key_b)
-            if selected.empty and key_a != key_b:
-                selected = select(key_b, key_a)
-                selected[["value", "q_025", "q_975"]] = -selected[["value", "q_975", "q_025"]].to_numpy()
-                selected = selected.rename(columns={f"{field}_{side}": f"{field}_{other}"
-                    for field in ("phase", "label", "objective", "algorithm", "source")
-                    for side, other in (("a", "b"), ("b", "a"))})
-            return selected.reindex(columns=bs_reports.PAIR_FIELDS).reset_index(drop=True)
+            self.aggregate_bootstrap()
+            return
 
         if candidate_b is not None or split_b is not None:
             raise ValueError("Specify candidate_a for an explicit pair")
@@ -459,7 +440,7 @@ class Experiment:
             split = split or "test"
             keys, _, params = self._evaluation_context(split, algorithm, objective, label)
             self._bootstrap_phase(split, keys, params, n_resamples, False)
-        return self.aggregate_bootstrap()
+        self.aggregate_bootstrap()
 
     def _bootstrap_temporal(self, candidate_a, candidate_b, split, split_b, n_resamples):
         """Retain explicit cross-period Recall comparisons on common client IDs."""
@@ -495,7 +476,6 @@ class Experiment:
             mask &= previous[col].eq(value).to_numpy()
         previous = previous.loc[~mask]
         bs_reports.save_pairwise(self.pairwise_path, incoming if previous.empty else pd.concat([previous, incoming]))
-        return incoming
 
     def run(self, *, algorithm=None, objective=None, label=None):
         """Tune and save one parameter bundle for the selected configurations.

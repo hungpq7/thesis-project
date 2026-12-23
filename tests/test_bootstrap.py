@@ -67,16 +67,18 @@ def test_bootstrap_eval_uses_saved_models_and_matches_temporal_customers(tmp_pat
     original_read = pd.read_parquet
     with monkeypatch.context() as patch:
         patch.setattr(pd, "read_parquet", lambda *args, **kwargs: pytest.fail("CSR same-split bootstrap must not read Parquet"))
-        same = exp.bootstrap_eval(a, b, n_resamples=30)
+        assert exp.bootstrap_eval(a, b, n_resamples=30) is None
+        same = pd.read_csv(exp.pairwise_path)
         assert same.n_customers.tolist() == [4] * 9
-        assert set(same.label_a) == {"count"} and set(same.label_b) == {"binary"}
+        assert set(same.label_a) == {"binary"} and set(same.label_b) == {"count"}
 
     read_columns = []
     def read_index(*args, **kwargs):
         read_columns.append(kwargs.get("columns"))
         return original_read(*args, **kwargs)
     monkeypatch.setattr(pd, "read_parquet", read_index)
-    temporal = exp.bootstrap_eval(a, split="valid", split_b="test", n_resamples=30)
+    assert exp.bootstrap_eval(a, split="valid", split_b="test", n_resamples=30) is None
+    temporal = pd.read_csv(exp.pairwise_path).query("phase_a != phase_b")
     assert temporal.n_customers.tolist() == [3] * 3
     assert read_columns == [["lb_binary"], ["lb_binary"]]
     assert not exp.dataset
@@ -224,10 +226,10 @@ def test_batch_bootstrap_all_pairs_include_label_specific_metrics(tmp_path):
             (258, "count", "mse", "linear")]
     save_params(exp.params_path, {key: {"lambda_l2": 1.0} for key in keys})
     exp.refit(candidate="all")
-    result = exp.bootstrap_eval(n_resamples=10)
-    pairs = result["pairwise"]
+    assert exp.bootstrap_eval(n_resamples=10) is None
+    pairs = pd.read_csv(exp.pairwise_path)
     assert len(list((exp.report_dir / "replicates").glob("*.csv"))) == 6
-    assert len(result["metrics"]) == 66
+    assert len(pd.read_csv(exp.metrics_path)) == 66
     assert len(pairs) == 2 * (11 + 9 + 9)
     assert set(pairs.phase_a) == {"valid", "test"}
     assert (pairs.phase_a == pairs.phase_b).all()

@@ -46,7 +46,8 @@ def test_evaluate_csr_and_legacy_rankers(tmp_path, monkeypatch, legacy):
         def fail(*args, **kwargs):
             pytest.fail("CSR evaluation must not read Parquet")
         monkeypatch.setattr(pd, "read_parquet", fail)
-    result = exp.evaluate("valid", **candidate)
+    assert exp.evaluate("valid", **candidate) is None
+    result = pd.read_csv(exp.metrics_path)
     actual = result.set_index("metric")["value"].to_dict()
     assert actual.keys() == expected.keys()
     np.testing.assert_allclose(list(actual.values()), list(expected.values()))

@@ -95,8 +95,8 @@ Parameters are saved to `<product>/models/best_params.csv` with columns `product
 ```python
 exp.refit("valid", **candidate)
 exp.refit("test", **candidate)
-display(exp.evaluate("valid", **candidate))
-display(exp.evaluate("test", **candidate))
+exp.evaluate("valid", **candidate)
+exp.evaluate("test", **candidate)
 ```
 
 Refit on train for validation, and validation for test. Rankers are saved as `<product>/models/<algorithm>_<label>_<objective>_<phase>.joblib`. Refit if a ranker is missing or stale. Refit/evaluate load only the required CSR/label NPZ split; batch mode reuses it across candidates. Refit scales once per fitting split for Linear. Old CSR rankers can be evaluated if their recorded Parquet timestamp still matches; old dense rankers use Parquet until refitted. New rankers check NPZ timestamps.
@@ -105,8 +105,10 @@ Batch mode:
 
 ```python
 exp.refit(candidate="new")
-results = exp.evaluate()  # candidate="new" by default
+exp.evaluate()  # candidate="new" by default
 ```
+
+`evaluate()` and `bootstrap_eval()` save results and return `None`. Read the CSV files to inspect results.
 
 `evaluate()` defaults to `"new"`; `"all"` handles every tuned candidate. Add `split="test"` to evaluate one phase. Older Recall-only reports are not considered complete. Evaluation filters match every saved candidate (an omitted label selects both labels if tuned); batch evaluation reports any model files missing from `best_params.csv`.
 
