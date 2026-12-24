@@ -2,24 +2,26 @@
 from datetime import timedelta
 import pandas as pd
 
-def get_category_affinity(con, target_date_str: str, product: int, lookback_days=28, horizon_days=14) -> pd.DataFrame:
+def get_category_affinity(con, target_date_str: str, product: int, affinity_lookback_days=28, prediction_horizon_days=14) -> pd.DataFrame:
     """
     Calculates category affinity based on buyers of product, excluding product itself.
 
     Input:
-      target_date_str: A string date in 'YYYY-MM-DD' format (e.g. CUTOFF_TRAIN).
+      target_date_str: Anchor date in 'YYYY-MM-DD' format.
+      affinity_lookback_days: Days before the anchor used to count related-category buyers.
+      prediction_horizon_days: Days from the anchor used to identify target buyers.
     Output:
       A pandas DataFrame with columns ['category', 'buyer_count'].
     """
     product = int(product)
     T = pd.to_datetime(target_date_str)
     period_target_start = T
-    period_target_end = T + timedelta(days=horizon_days - 1)
+    period_target_end = T + timedelta(days=prediction_horizon_days - 1)
 
-    lookback_start = T - timedelta(days=28)
+    lookback_start = T - timedelta(days=affinity_lookback_days)
     lookback_end = T - timedelta(days=1)
 
-    # 1. Find the client_ids who bought target category in the specified [T, T+13] target period
+    # 1. Find the client_ids who bought target category in the prediction horizon starting at T
     cat_target_user_query = f"""
     SELECT DISTINCT pb.client_id
     FROM product_buy pb
@@ -36,7 +38,7 @@ def get_category_affinity(con, target_date_str: str, product: int, lookback_days
     # Register the temporary table in DuckDB
     con.register('cat_target_buyers_tmp', cat_target_buyers_df)
 
-    # 2. Query other categories bought by these clients in the [T-28, T-1] lookback period (excluding product)
+    # 2. Query other categories bought by these clients in the configured affinity lookback period (excluding product)
     affinity_query = f"""
     SELECT
         pp.category,
@@ -60,12 +62,15 @@ def select_feature_categories(con, config):
     if config.n_feature_categories == 0:
         return []  # Target-only features do not require category affinity.
     # The latest target window must end before the training cutoff.
-    dates = [pd.Timestamp(config.cutoff_train) - timedelta(days=config.horizon_days * i)
+    dates = [pd.Timestamp(config.cutoff_train) - timedelta(days=config.prediction_horizon_days * i)
              for i in range(1, config.affinity_periods + 1)]
     frames = []
     for date in dates:
-        frame = get_category_affinity(con, date.strftime("%Y-%m-%d"), int(config.product),
-                                      config.affinity_lookback_days, config.horizon_days)
+        frame = get_category_affinity(
+            con, date.strftime("%Y-%m-%d"), int(config.product),
+            affinity_lookback_days=config.affinity_lookback_days,
+            prediction_horizon_days=config.prediction_horizon_days,
+        )
         if not frame.empty:
             frames.append(frame.assign(cutoff_date=date))
     if not frames:

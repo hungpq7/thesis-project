@@ -5,9 +5,9 @@ from .labels import build_labels
 def build_cohort(con, cutoff):
     return con.execute("SELECT DISTINCT client_id FROM product_buy WHERE CAST(timestamp AS DATE) < ?", [pd.Timestamp(cutoff).date()]).df()
 
-def build_features(con, cutoff, product, feature_cats, lookback_days=28):
+def build_features(con, cutoff, product, feature_cats, training_lookback_days=28):
     cutoff = pd.Timestamp(cutoff).date()
-    start = cutoff - pd.Timedelta(days=lookback_days)
+    start = cutoff - pd.Timedelta(days=training_lookback_days)
     product = int(product)
     purchase_categories = list(dict.fromkeys([product, *(int(cat) for cat in feature_cats)]))
     cart = con.execute(f"""
@@ -35,12 +35,12 @@ def build_features(con, cutoff, product, feature_cats, lookback_days=28):
     base[cols] = base[cols].fillna(0).astype(int)
     return base
 
-def build_dataset(con, cutoff, product, feature_cats, lookback_days=28, horizon_days=14):
-    df = build_features(con, cutoff, product, feature_cats, lookback_days)
-    df = df.merge(build_labels(con, cutoff, product, horizon_days), on="client_id", how="left")
+def build_dataset(con, cutoff, product, feature_cats, training_lookback_days=28, prediction_horizon_days=14):
+    df = build_features(con, cutoff, product, feature_cats, training_lookback_days)
+    df = df.merge(build_labels(con, cutoff, product, prediction_horizon_days), on="client_id", how="left")
     df[["lb_count", "lb_binary"]] = df[["lb_count", "lb_binary"]].fillna(0).astype(int)
     return df.set_index("client_id")
 
 def build_splits(con, config, feature_cats):
-    return {name: build_dataset(con, cutoff, config.product, feature_cats, config.lookback_days, config.horizon_days)
+    return {name: build_dataset(con, cutoff, config.product, feature_cats, config.training_lookback_days, config.prediction_horizon_days)
             for name, cutoff in (("train", config.cutoff_train), ("valid", config.cutoff_valid), ("test", config.cutoff_test))}

@@ -13,10 +13,10 @@ class ExperimentConfig:
     cutoff_train: str = "2022-10-24"
     cutoff_valid: str = "2022-11-07"
     cutoff_test: str = "2022-11-21"
-    lookback_days: int = 28
-    horizon_days: int = 14
-    affinity_lookback_days: int = 28
-    affinity_periods: int = 6
+    training_lookback_days: int = 28  # Feature counts before each train/valid/test cutoff.
+    prediction_horizon_days: int = 14  # Target purchases after each cutoff.
+    affinity_lookback_days: int = 28  # Historical purchases for affinity ranking.
+    affinity_periods: int = 6  # Number of historical affinity windows.
     n_feature_categories: int = 100
     n_trials_linear: int = 30
     n_trials_lightgbm: int = 30

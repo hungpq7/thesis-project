@@ -36,7 +36,7 @@ class SensitivityExperiment:
 
     def _experiments(self):
         for D, L in cartesian_product(self.D_values, self.L_values):
-            config = replace(self.config, n_feature_categories=D, lookback_days=L)
+            config = replace(self.config, n_feature_categories=D, training_lookback_days=L)
             yield D, L, Experiment(config, self.root_dir, output_dir="sensitivity",
                                    scenario=f"D{D:03d}_L{L}")
 

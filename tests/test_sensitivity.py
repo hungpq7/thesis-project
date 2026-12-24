@@ -13,10 +13,10 @@ from buyrank.sensitivity import SensitivityExperiment
 
 def test_sensitivity_grid_keeps_other_settings_fixed(tmp_path):
     config = ExperimentConfig(product=258, random_state=17, affinity_lookback_days=21,
-                              n_trials_linear=2, lookback_days=28, n_feature_categories=100)
+                              n_trials_linear=2, training_lookback_days=28, n_feature_categories=100)
     sensitivity = SensitivityExperiment(259, tmp_path, [50, 100, 50], [14, 28], config=config)
     scenarios = [exp for _, _, exp in sensitivity._experiments()]
-    assert [(exp.config.n_feature_categories, exp.config.lookback_days) for exp in scenarios] == [
+    assert [(exp.config.n_feature_categories, exp.config.training_lookback_days) for exp in scenarios] == [
         (50, 14), (50, 28), (100, 14), (100, 28)]
     for exp in scenarios:
         assert isinstance(exp, Experiment)
@@ -26,8 +26,8 @@ def test_sensitivity_grid_keeps_other_settings_fixed(tmp_path):
         assert exp.config.n_trials_linear == 2
         assert exp.raw_dir == tmp_path / "raw_data"
         assert exp.product_dir == tmp_path / "sensitivity" / "259" / (
-            f"D{exp.config.n_feature_categories:03d}_L{exp.config.lookback_days}")
-    assert config.product == 258 and config.n_feature_categories == 100 and config.lookback_days == 28
+            f"D{exp.config.n_feature_categories:03d}_L{exp.config.training_lookback_days}")
+    assert config.product == 258 and config.n_feature_categories == 100 and config.training_lookback_days == 28
     assert not list(tmp_path.iterdir())
 
 

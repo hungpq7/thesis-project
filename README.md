@@ -42,6 +42,19 @@ exp = Experiment(product=258, root_dir=project_root)
 
 Customize settings with `config=ExperimentConfig(...)` and the artifact parent with `output_dir="predictions"` (default). A relative output directory is resolved under `project_root`; raw data always comes from `project_root/raw_data/`. Existing `Experiment(config, project_root)` calls still work.
 
+Temporal settings:
+
+```python
+config = ExperimentConfig(
+    training_lookback_days=28,   # Feature counts before each cutoff (L)
+    affinity_lookback_days=28,   # Related-category selection window
+    prediction_horizon_days=14,  # Label window after each cutoff
+    affinity_periods=6,          # Historical windows for affinity ranking
+)
+```
+
+The training lookback applies to train, valid and test features. It is independent of the affinity lookback. The new names replace `lookback_days` and `horizon_days`.
+
 ### 3. Prepare data
 
 Place raw Parquet files in `raw_data/`. Run once per product or when data/config changes.
