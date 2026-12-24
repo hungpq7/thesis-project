@@ -1,7 +1,9 @@
 """Run the thesis protocol: tune on train/validation, refit on validation, test."""
+from dataclasses import replace
 from pathlib import Path
 import pandas as pd
 import numpy as np
+from ..config import ExperimentConfig
 from ..data.loading import connect
 from ..data.storage import save_dataset, load_dataset, load_model_inputs, model_input_version, tabular_path
 from ..data.affinity import select_feature_categories
@@ -18,11 +20,22 @@ from .reports import read_metrics, upsert_metrics, complete_report_keys, invalid
 OBJECTIVES = {"logistic": "CLASSIFICATION", "mse": "REGRESSION", "poisson": "POISSON"}
 
 class Experiment:
-    def __init__(self, config, root_dir):
-        self.config = config
+    def __init__(self, product, root_dir, output_dir="predictions", *, config=None, scenario=None):
+        """Store artifacts under output_dir/product, optionally in a scenario subfolder."""
+        if isinstance(product, ExperimentConfig):
+            if config is not None:
+                raise TypeError("Pass the config only once")
+            self.config = product  # Existing Experiment(config, root_dir) calls.
+        else:
+            self.config = replace(config or ExperimentConfig(), product=int(product))
         self.root_dir = Path(root_dir)
         self.raw_dir = self.root_dir / "raw_data"
-        self.product_dir = self.root_dir / "predictions" / str(config.product)
+        self.output_dir = self.root_dir / output_dir
+        self.product_dir = self.output_dir / str(self.config.product)
+        if scenario is not None:
+            if scenario in ("", ".", "..") or Path(scenario).name != scenario:
+                raise ValueError("scenario must be a single folder name")
+            self.product_dir /= scenario
         self.processed_dir = self.product_dir / "splits"
         self.model_dir = self.product_dir / "models"
         self.params_path = self.model_dir / "best_params.csv"

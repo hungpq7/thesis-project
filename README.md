@@ -36,10 +36,11 @@ from buyrank import ExperimentConfig
 from buyrank.model import Experiment
 
 drive.mount("/content/drive")
-config = ExperimentConfig(product=258)
 project_root = Path("/content/drive/MyDrive/ThesisProject")
-exp = Experiment(config, project_root)
+exp = Experiment(product=258, root_dir=project_root)
 ```
+
+Customize settings with `config=ExperimentConfig(...)` and the artifact parent with `output_dir="predictions"` (default). A relative output directory is resolved under `project_root`; raw data always comes from `project_root/raw_data/`. Existing `Experiment(config, project_root)` calls still work.
 
 ### 3. Prepare data
 
@@ -149,6 +150,26 @@ exp.bootstrap_eval(candidate, split="valid", split_b="test")
 ```
 
 Intervals quantify customer-sampling uncertainty conditional on fitted models and observed periods, not training or tuning uncertainty. They do not establish temporal generalization, diagnose overfitting, or adjust for multiple comparisons.
+
+## Sensitivity analysis
+
+On `develop`, reuse the same pipeline with different numbers of related categories (D) and feature lookback days (L):
+
+```python
+from buyrank.sensitivity import SensitivityExperiment
+
+sensitivity = SensitivityExperiment(product=258, root_dir=project_root)
+candidate = dict(algorithm="lightgbm", objective="poisson", label="count")
+
+for scenario in sensitivity.experiments(D_values=[50, 100], L_values=[14, 28]):
+    scenario.prepare_data()
+    scenario.run(**candidate)
+    scenario.refit(candidate="all")
+    scenario.evaluate()
+    # scenario.bootstrap_eval()
+```
+
+Each scenario writes to `sensitivity/<product>/D<D>_L<L>/{splits,models,evaluation}/`. Obtain a single scenario with `sensitivity.experiment(D=50, L=28)`. Omitting D or L uses the base config value; the grid runs every supplied combination. Pass `config=ExperimentConfig(...)` to share custom settings across scenarios. Each scenario tunes independently; affinity selection windows, label horizons, cutoffs and seed remain fixed. The main `predictions/` tree is never used by these scenarios. Reusing a D/L combination reuses its own folder.
 
 ## Development
 
