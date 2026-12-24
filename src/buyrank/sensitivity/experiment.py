@@ -32,7 +32,7 @@ class SensitivityExperiment:
         self.L_values = _grid_values(L_values, "L", 1)
         self.product_dir = self.root_dir / "sensitivity" / str(self.config.product)
         self.params_path = Experiment(self.config, self.root_dir).params_path
-        self.metrics_path = self.product_dir / "metrics.csv"
+        self.metrics_path = self.product_dir.parent / "metrics.csv"
 
     def _experiments(self):
         for D, L in cartesian_product(self.D_values, self.L_values):
@@ -66,7 +66,7 @@ class SensitivityExperiment:
             previous = pd.read_csv(self.metrics_path, float_precision="round_trip")
             frame = pd.concat([previous, frame], ignore_index=True).drop_duplicates(FIELDS[:-1], keep="last")
         frame = frame.assign(_phase_order=frame.phase.map({"valid": 0, "test": 1})).sort_values(
-            ["D", "L", "algorithm", "label", "objective", "_phase_order"])[FIELDS]
+            ["product", "D", "L", "algorithm", "label", "objective", "_phase_order"])[FIELDS]
         write_csv(self.metrics_path, frame)
 
     def _evaluate_phase(self, exp, D, L, phase, keys, saved_params):

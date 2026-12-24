@@ -109,7 +109,20 @@ def test_sensitivity_pipeline_writes_only_scenario_artifacts(tmp_path, monkeypat
     assert not base.processed_dir.exists()
     assert not list(sensitivity.product_dir.rglob("*.joblib"))
     assert not list(sensitivity.product_dir.rglob("best_params.csv"))
-    assert sorted(p.name for p in sensitivity.product_dir.iterdir()) == ["D000_L14", "D002_L14", "metrics.csv"]
+    assert sorted(p.name for p in sensitivity.product_dir.iterdir()) == ["D000_L14", "D002_L14"]
+
+    other = SensitivityExperiment(259, tmp_path, [0], [14])
+    assert other.metrics_path == sensitivity.metrics_path == tmp_path / "sensitivity" / "metrics.csv"
+    save_params(other.params_path, {(259, "count", "mse", "linear"): params})
+    other.prepare_data()
+    other.evaluate([candidate], phase="test")
+    combined = pd.read_csv(other.metrics_path)
+    assert len(combined) == 5
+    pd.testing.assert_frame_equal(combined.query("product == 258").reset_index(drop=True), report)
+    assert combined.query("product == 259").phase.tolist() == ["test"]
+    sensitivity.evaluate([candidate], phase="valid")
+    pd.testing.assert_frame_equal(pd.read_csv(other.metrics_path), combined)
+    assert list((tmp_path / "sensitivity").rglob("metrics.csv")) == [other.metrics_path]
 
 
 def test_zero_categories_real_preprocessing_and_poisson_pipeline(tmp_path, monkeypatch):
