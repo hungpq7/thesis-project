@@ -6,15 +6,16 @@ import pytest
 
 from buyrank import ExperimentConfig
 from buyrank.data.storage import load_model_inputs
-from buyrank.model import Experiment, experiment as experiment_module
+from buyrank.model import Experiment, PurchaseRanker, experiment as experiment_module
+from buyrank.model.params import save_params
 from buyrank.sensitivity import SensitivityExperiment
 
 
 def test_sensitivity_grid_keeps_other_settings_fixed(tmp_path):
     config = ExperimentConfig(product=258, random_state=17, affinity_lookback_days=21,
                               n_trials_linear=2, lookback_days=28, n_feature_categories=100)
-    sensitivity = SensitivityExperiment(259, tmp_path, config=config)
-    scenarios = list(sensitivity.experiments(D_values=[50, 100, 50], L_values=[14, 28]))
+    sensitivity = SensitivityExperiment(259, tmp_path, [50, 100, 50], [14, 28], config=config)
+    scenarios = [exp for _, _, exp in sensitivity._experiments()]
     assert [(exp.config.n_feature_categories, exp.config.lookback_days) for exp in scenarios] == [
         (50, 14), (50, 28), (100, 14), (100, 28)]
     for exp in scenarios:
@@ -25,24 +26,32 @@ def test_sensitivity_grid_keeps_other_settings_fixed(tmp_path):
         assert exp.config.n_trials_linear == 2
         assert exp.raw_dir == tmp_path / "raw_data"
         assert exp.product_dir == tmp_path / "sensitivity" / "259" / (
-            f"D{exp.config.n_feature_categories}_L{exp.config.lookback_days}")
-    assert sensitivity.experiment(D=0).config.lookback_days == 28
-    assert sensitivity.experiment(L=14).config.n_feature_categories == 100
+            f"D{exp.config.n_feature_categories:03d}_L{exp.config.lookback_days}")
     assert config.product == 258 and config.n_feature_categories == 100 and config.lookback_days == 28
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("kwargs", [{"D": -1}, {"D": 1.5}, {"L": 0}, {"L": 1.5}])
-def test_invalid_sensitivity_values(tmp_path, kwargs):
-    sensitivity = SensitivityExperiment(258, tmp_path)
+@pytest.mark.parametrize("D_values,L_values", [([-1], [28]), ([1.5], [28]), ([0], [0]),
+                                                ([0], [1.5]), ([], [28]), ([0], [])])
+def test_invalid_sensitivity_values(tmp_path, D_values, L_values):
     with pytest.raises(ValueError):
-        sensitivity.experiment(**kwargs)
+        SensitivityExperiment(258, tmp_path, D_values, L_values)
 
 
-def test_sensitivity_pipeline_writes_only_scenario_artifacts(tmp_path, monkeypatch):
+def test_missing_best_params_reported_without_preparation(tmp_path, capsys):
+    sensitivity = SensitivityExperiment(258, tmp_path, [0], [28])
+    candidate = dict(algorithm="linear", objective="poisson", label="count")
+    assert sensitivity.evaluate([candidate]) is None
+    assert "Missing best params" in capsys.readouterr().out
+    assert not sensitivity.metrics_path.exists()
+
+
+def test_sensitivity_pipeline_writes_only_scenario_artifacts(tmp_path, monkeypatch, capsys):
     base = Experiment(258, tmp_path)
-    base.model_dir.mkdir(parents=True)
-    base.params_path.write_text("original prediction artifacts")
+    key = (258, "count", "mse", "linear")
+    params = {"lambda_l2": 1.0}
+    save_params(base.params_path, {key: params}, {key: 3.0})
+    original_params = base.params_path.read_bytes()
     base.report_dir.mkdir()
     base.metrics_path.write_text("original metrics")
 
@@ -56,31 +65,51 @@ def test_sensitivity_pipeline_writes_only_scenario_artifacts(tmp_path, monkeypat
 
     def build_splits(con, config, categories):
         assert len(categories) == config.n_feature_categories
-        frame = pd.DataFrame({f"ft_{i}": [j % (i + 2) for j in range(12)]
-                              for i in range(config.n_feature_categories + 3)})
+        frame = pd.DataFrame({f"ft_{i}": [0, 1] * 6 for i in range(config.n_feature_categories + 3)})
         frame["lb_binary"] = [0, 1] * 6
-        frame["lb_count"] = [0, 2] * 6
-        return {phase: frame for phase in ("train", "valid", "test")}
+        return {phase: frame.assign(lb_count=frame.lb_binary * count)
+                for phase, count in (("train", 2), ("valid", 3), ("test", 4))}
 
     monkeypatch.setattr(experiment_module, "connect", connect)
     monkeypatch.setattr(experiment_module, "select_feature_categories",
                         lambda con, config: list(range(config.n_feature_categories)))
     monkeypatch.setattr(experiment_module, "build_splits", build_splits)
-    sensitivity = SensitivityExperiment(258, tmp_path, config=ExperimentConfig(n_trials_linear=1))
-    for exp in sensitivity.experiments(D_values=[0, 2], L_values=[14]):
-        assert exp.prepare_data() is None
-        exp.run(algorithm="linear", objective="mse", label="count")
-        exp.refit(candidate="all")
-        assert exp.evaluate() is None
-        assert exp.bootstrap_eval(n_resamples=5) is None
-        assert exp.params_path.is_file() and exp.metrics_path.is_file()
-        assert exp.pairwise_path.is_file()
-        assert len(list(exp.model_dir.glob("*.joblib"))) == 2
-        assert len(list((exp.report_dir / "replicates").glob("*.csv"))) == 2
-    assert base.params_path.read_text() == "original prediction artifacts"
+    monkeypatch.setattr(Experiment, "run", lambda *args, **kwargs: pytest.fail("No tuning in sensitivity"))
+    monkeypatch.setattr(PurchaseRanker, "save", lambda *args, **kwargs: pytest.fail("No model saving in sensitivity"))
+
+    original_fit = PurchaseRanker.fit_csr
+    fitted_counts = []
+
+    def record_fit(self, X, labels, fitted_params, **kwargs):
+        assert fitted_params == params
+        fitted_counts.append(labels["lb_count"].max())
+        return original_fit(self, X, labels, fitted_params, **kwargs)
+
+    monkeypatch.setattr(PurchaseRanker, "fit_csr", record_fit)
+    sensitivity = SensitivityExperiment(258, tmp_path, [0, 2], [14])
+    assert sensitivity.prepare_data() is None
+    candidate = dict(algorithm="linear", objective="mse", label="count")
+    missing = dict(algorithm="linear", objective="poisson", label="count")
+    assert sensitivity.evaluate([candidate, missing], phase="valid") is None
+    assert "poisson" in capsys.readouterr().out
+    assert fitted_counts == [2, 2]
+    assert set(pd.read_csv(sensitivity.metrics_path).phase) == {"valid"}
+    assert sensitivity.evaluate([candidate], phase="test") is None
+    assert fitted_counts == [2, 2, 3, 3]
+    report = pd.read_csv(sensitivity.metrics_path)
+    assert len(report) == 4
+    assert set(report.phase) == {"valid", "test"}
+    assert set(report.D) == {0, 2}
+    assert set(report.recall_20) == {1 / 3}
+    assert sensitivity.evaluate([candidate]) is None
+    assert fitted_counts == [2, 2, 3, 3, 2, 3, 2, 3]
+    pd.testing.assert_frame_equal(pd.read_csv(sensitivity.metrics_path), report)
+    assert base.params_path.read_bytes() == original_params
     assert base.metrics_path.read_text() == "original metrics"
     assert not base.processed_dir.exists()
-    assert sorted(p.name for p in (tmp_path / "sensitivity" / "258").iterdir()) == ["D0_L14", "D2_L14"]
+    assert not list(sensitivity.product_dir.rglob("*.joblib"))
+    assert not list(sensitivity.product_dir.rglob("best_params.csv"))
+    assert sorted(p.name for p in sensitivity.product_dir.iterdir()) == ["D000_L14", "D002_L14", "metrics.csv"]
 
 
 def test_zero_categories_real_preprocessing_and_poisson_pipeline(tmp_path, monkeypatch):
@@ -113,9 +142,9 @@ def test_zero_categories_real_preprocessing_and_poisson_pipeline(tmp_path, monke
             FROM (VALUES (1, 1), (1, 2), (2, 2)) AS events(client_id, sku)
         """)
     monkeypatch.setattr(experiment_module, "connect", lambda _: con)
-    config = ExperimentConfig(n_trials_linear=1, n_trials_lightgbm=1)
-    exp = SensitivityExperiment(258, tmp_path, config=config).experiment(D=0, L=28)
-    assert exp.prepare_data() is None
+    sensitivity = SensitivityExperiment(258, tmp_path, [0], [28])
+    assert sensitivity.prepare_data() is None
+    _, _, exp = next(sensitivity._experiments())
 
     assert json.loads((exp.processed_dir / "feature_cats.json").read_text()) == []
     inputs, features = load_model_inputs(exp.processed_dir, splits=("train", "valid", "test"))
@@ -129,12 +158,13 @@ def test_zero_categories_real_preprocessing_and_poisson_pipeline(tmp_path, monke
     assert train.loc[1, features].tolist() == [1, 1, 0]
     assert train.loc[2, features].tolist() == [0, 0, 1]
 
-    params = exp.run(objective="poisson")
-    assert set(params) == {(258, label, "poisson", algorithm)
-                           for label in ("binary", "count")
-                           for algorithm in ("linear", "lightgbm")}
-    exp.refit(candidate="all")
-    exp.evaluate()
-    exp.bootstrap_eval(n_resamples=5)
-    assert len(list(exp.model_dir.glob("*.joblib"))) == 8
-    assert len(pd.read_csv(exp.metrics_path)) == 88
+    candidates = [dict(algorithm=algorithm, objective="poisson", label=label)
+                  for label in ("binary", "count") for algorithm in ("linear", "lightgbm")]
+    params = {(258, c["label"], c["objective"], c["algorithm"]):
+              ({"lambda_l2": 1.0} if c["algorithm"] == "linear"
+               else {"n_estimators": 5, "n_jobs": 2, "min_child_samples": 1})
+              for c in candidates}
+    save_params(sensitivity.params_path, params)
+    assert sensitivity.evaluate(candidates) is None
+    assert len(pd.read_csv(sensitivity.metrics_path)) == 8
+    assert not exp.model_dir.exists()

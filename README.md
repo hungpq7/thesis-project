@@ -153,23 +153,27 @@ Intervals quantify customer-sampling uncertainty conditional on fitted models an
 
 ## Sensitivity analysis
 
-On `develop`, reuse the same pipeline with different numbers of related categories (D) and feature lookback days (L). With `D=0`, affinity selection is skipped and the three target-category count features remain:
+On `develop`, evaluate different numbers of related categories (D) and feature lookback days (L), keeping the main experiment's best parameters fixed. D=0 skips affinity selection and retains only the three target-category count features.
 
 ```python
 from buyrank.sensitivity import SensitivityExperiment
 
-sensitivity = SensitivityExperiment(product=258, root_dir=project_root)
-candidate = dict(algorithm="lightgbm", objective="poisson", label="count")
+sensitivity = SensitivityExperiment(
+    product=258, root_dir=project_root,
+    D_values=[0, 50, 100], L_values=[14, 28, 56],
+)
+sensitivity.prepare_data()
 
-for scenario in sensitivity.experiments(D_values=[50, 100], L_values=[14, 28]):
-    scenario.prepare_data()
-    scenario.run(**candidate)
-    scenario.refit(candidate="all")
-    scenario.evaluate()
-    # scenario.bootstrap_eval()
+candidates = [
+    dict(algorithm="lightgbm", objective="poisson", label="count"),
+    dict(algorithm="linear", objective="poisson", label="count"),
+]
+sensitivity.evaluate(candidates)  # phase="both" by default
 ```
 
-Each scenario writes to `sensitivity/<product>/D<D>_L<L>/{splits,models,evaluation}/`. Obtain a single scenario with `sensitivity.experiment(D=50, L=28)`. Omitting D or L uses the base config value; the grid runs every supplied combination. Pass `config=ExperimentConfig(...)` to share custom settings across scenarios. Each scenario tunes independently; affinity selection windows, label horizons, cutoffs and seed remain fixed. The main `predictions/` tree is never used by these scenarios. Reusing a D/L combination reuses its own folder.
+The Cartesian grid stores splits in `sensitivity/<product>/D000_L28/splits/` (D is zero-padded to at least three digits). Both methods save files and return `None`. Evaluation reads `predictions/<product>/models/best_params.csv`, prints and skips missing candidates, refits in memory on train for valid and on valid for test, and scores Recall@20% using binary labels. No tuning or model files are created. Use `phase="valid"` or `phase="test"` for one phase.
+
+One product-level `sensitivity/<product>/metrics.csv` contains `product,D,L,algorithm,label,objective,phase,recall_20`. Re-evaluation replaces the matching rows while retaining other results. All other configuration parameters are fixed; pass `config=ExperimentConfig(...)` to customize them. The main prediction artifacts are read-only.
 
 ## Development
 

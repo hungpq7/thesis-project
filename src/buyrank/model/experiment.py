@@ -236,13 +236,13 @@ class Experiment:
                 self._publish_metrics([row for rows in reports.values() for row in rows])
         return results if method == "refit" else None
 
-    def _fit_rankers(self, split, configurations, saved_params):
+    def _iter_fitted_rankers(self, split, configurations, saved_params):
+        """Refit candidates on the corresponding fitting split, without saving."""
         self.dataset = {}
         fit_split = "train" if split == "valid" else "valid"
         fit_version = model_input_version(self.processed_dir, fit_split)
         inputs, features = load_model_inputs(self.processed_dir, splits=(fit_split,))
         X, labels = inputs[fit_split]
-        paths = {}
         scaler = None
         for key in sorted(configurations, key=lambda key: key[3] == "linear"):
             _, fit_label, selected, name = key
@@ -251,6 +251,11 @@ class Experiment:
             ranker = PurchaseRanker(OBJECTIVES[selected], name.upper(), features, random_state=self.config.random_state)
             ranker.fit_csr(X, labels, saved_params[key], label=fit_label, fitted_scaler=scaler)
             ranker.fit_data_version_ = fit_version
+            yield key, ranker
+
+    def _fit_rankers(self, split, configurations, saved_params):
+        paths = {}
+        for key, ranker in self._iter_fitted_rankers(split, configurations, saved_params):
             model_path = self._evaluation_model_path(key, split)
             ranker.save(model_path)
             invalidate_metrics(self.metrics_path, [(*key, split)])
