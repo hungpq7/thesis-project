@@ -57,6 +57,8 @@ def get_category_affinity(con, target_date_str: str, product: int, lookback_days
         con.unregister('cat_target_buyers_tmp')
 
 def select_feature_categories(con, config):
+    if config.n_feature_categories == 0:
+        return []  # Target-only features do not require category affinity.
     # The latest target window must end before the training cutoff.
     dates = [pd.Timestamp(config.cutoff_train) - timedelta(days=config.horizon_days * i)
              for i in range(1, config.affinity_periods + 1)]

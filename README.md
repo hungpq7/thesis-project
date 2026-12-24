@@ -153,7 +153,7 @@ Intervals quantify customer-sampling uncertainty conditional on fitted models an
 
 ## Sensitivity analysis
 
-On `develop`, reuse the same pipeline with different numbers of related categories (D) and feature lookback days (L):
+On `develop`, reuse the same pipeline with different numbers of related categories (D) and feature lookback days (L). With `D=0`, affinity selection is skipped and the three target-category count features remain:
 
 ```python
 from buyrank.sensitivity import SensitivityExperiment

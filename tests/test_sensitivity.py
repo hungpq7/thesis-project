@@ -1,7 +1,11 @@
+import json
+
+import duckdb
 import pandas as pd
 import pytest
 
 from buyrank import ExperimentConfig
+from buyrank.data.storage import load_model_inputs
 from buyrank.model import Experiment, experiment as experiment_module
 from buyrank.sensitivity import SensitivityExperiment
 
@@ -77,3 +81,60 @@ def test_sensitivity_pipeline_writes_only_scenario_artifacts(tmp_path, monkeypat
     assert base.metrics_path.read_text() == "original metrics"
     assert not base.processed_dir.exists()
     assert sorted(p.name for p in (tmp_path / "sensitivity" / "258").iterdir()) == ["D0_L14", "D2_L14"]
+
+
+def test_zero_categories_real_preprocessing_and_poisson_pipeline(tmp_path, monkeypatch):
+    con = duckdb.connect()
+    con.execute("""
+        CREATE TABLE product_properties AS
+        SELECT * FROM (VALUES (1, 258), (2, 999)) AS t(sku, category)
+    """)
+    con.execute("""
+        CREATE TABLE product_buy AS
+        SELECT client_id, TIMESTAMP '2022-10-20' AS timestamp, 2 AS sku
+        FROM range(1, 13) AS clients(client_id)
+        UNION ALL
+        SELECT client_id, timestamp, 1 AS sku
+        FROM range(1, 13) AS clients(client_id)
+        CROSS JOIN (VALUES (TIMESTAMP '2022-10-21'), (TIMESTAMP '2022-10-24'),
+                           (TIMESTAMP '2022-11-07'), (TIMESTAMP '2022-11-21')) AS dates(timestamp)
+        WHERE client_id % 2 = 0
+        UNION ALL
+        SELECT client_id, timestamp, 1 AS sku
+        FROM range(1, 13) AS clients(client_id)
+        CROSS JOIN (VALUES (TIMESTAMP '2022-10-25'), (TIMESTAMP '2022-11-08'),
+                           (TIMESTAMP '2022-11-22')) AS dates(timestamp)
+        WHERE client_id % 4 = 0
+    """)
+    for table in ("add_to_cart", "remove_from_cart"):
+        con.execute(f"""
+            CREATE TABLE {table} AS
+            SELECT client_id, TIMESTAMP '2022-10-22' AS timestamp, sku
+            FROM (VALUES (1, 1), (1, 2), (2, 2)) AS events(client_id, sku)
+        """)
+    monkeypatch.setattr(experiment_module, "connect", lambda _: con)
+    config = ExperimentConfig(n_trials_linear=1, n_trials_lightgbm=1)
+    exp = SensitivityExperiment(258, tmp_path, config=config).experiment(D=0, L=28)
+    assert exp.prepare_data() is None
+
+    assert json.loads((exp.processed_dir / "feature_cats.json").read_text()) == []
+    inputs, features = load_model_inputs(exp.processed_dir, splits=("train", "valid", "test"))
+    assert features == ["ft_cat_258_add_cart_count", "ft_cat_258_remove_cart_count",
+                        "ft_cat_258_buy_count"]
+    for X, labels in inputs.values():
+        assert X.shape == (12, 3)
+        assert labels["lb_binary"].sum() == 6
+        assert labels["lb_count"].sum() == 9
+    train = pd.read_parquet(exp.processed_dir / "df_train.parquet")
+    assert train.loc[1, features].tolist() == [1, 1, 0]
+    assert train.loc[2, features].tolist() == [0, 0, 1]
+
+    params = exp.run(objective="poisson")
+    assert set(params) == {(258, label, "poisson", algorithm)
+                           for label in ("binary", "count")
+                           for algorithm in ("linear", "lightgbm")}
+    exp.refit(candidate="all")
+    exp.evaluate()
+    exp.bootstrap_eval(n_resamples=5)
+    assert len(list(exp.model_dir.glob("*.joblib"))) == 8
+    assert len(pd.read_csv(exp.metrics_path)) == 88

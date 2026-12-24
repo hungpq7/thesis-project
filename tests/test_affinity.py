@@ -4,6 +4,10 @@ from buyrank import ExperimentConfig
 from buyrank.data.affinity import select_feature_categories
 
 
+def test_zero_categories_skips_affinity_queries():
+    assert select_feature_categories(None, ExperimentConfig(n_feature_categories=0)) == []
+
+
 def test_affinity_uses_six_periods_before_training_cutoff():
     config = ExperimentConfig()
     assert config.affinity_periods == 6
