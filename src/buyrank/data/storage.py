@@ -45,19 +45,12 @@ def _to_csr(frame, columns):
     return csc_matrix((data, indices, indptr), shape=(n_rows, len(columns))).tocsr()
 
 
-
 def tabular_path(directory, split):
-    directory = Path(directory)
-    current = directory / f"df_{split}.parquet"
-    legacy = directory / "tabular" / f"df_{split}.parquet"
-    return current if current.exists() or not legacy.exists() else legacy
+    return Path(directory) / f"df_{split}.parquet"
 
 
 def model_input_path(directory, prefix, split):
-    directory = Path(directory)
-    current = directory / f"{prefix}_{split}.npz"
-    legacy = directory / "model_input" / f"{prefix}_{split}.npz"
-    return current if current.exists() or not legacy.exists() else legacy
+    return Path(directory) / f"{prefix}_{split}.npz"
 
 
 def save_dataset(directory, dataset, feature_cats):
@@ -67,16 +60,17 @@ def save_dataset(directory, dataset, feature_cats):
     for name, df in dataset.items():
         if [col for col in df if col.startswith("ft_")] != features:
             raise ValueError(f"Inconsistent feature columns in {name}")
-        df.to_parquet(directory / f"df_{name}.parquet")
-        save_npz(directory / f"X_{name}.npz", _to_csr(df, features))
+        df.to_parquet(tabular_path(directory, name))
+        save_npz(model_input_path(directory, "X", name), _to_csr(df, features))
         np.savez_compressed(
-            directory / f"y_{name}.npz",
+            model_input_path(directory, "y", name),
             lb_binary=df["lb_binary"].to_numpy(),
             lb_count=df["lb_count"].to_numpy(),
         )
     (directory / "feature_names.json").write_text(json.dumps(features))
     (directory / "feature_cats.json").write_text(json.dumps([int(c) for c in feature_cats]))
     save_split_summary(directory, dataset)
+
 
 def model_input_version(directory, split):
     """Track the actual CSR feature and label files used for fitting."""

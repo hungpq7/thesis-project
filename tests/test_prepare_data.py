@@ -9,7 +9,6 @@ def test_prepare_data_only_saves(tmp_path, monkeypatch):
     frame = pd.DataFrame({"ft_a": [0, 1], "lb_binary": [0, 1], "lb_count": [0, 2]})
     dataset = {split: frame for split in ("train", "valid", "test")}
     exp.dataset = dataset
-    exp._data_versions = {"train": 1}
     class Connection:
         def close(self):
             pass
@@ -18,6 +17,5 @@ def test_prepare_data_only_saves(tmp_path, monkeypatch):
     monkeypatch.setattr(experiment_module, "build_splits", lambda *args: dataset)
     assert exp.prepare_data() is None
     assert exp.dataset == {}
-    assert exp._data_versions == {}
     assert (exp.processed_dir / "X_train.npz").is_file()
     assert (exp.processed_dir / "df_train.parquet").is_file()

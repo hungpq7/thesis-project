@@ -13,7 +13,6 @@ from .bootstrap import paired_bootstrap_recall, bootstrap_metric_replicates
 from . import bootstrap_reports as bs_reports
 from .params import load_params, save_params
 from .reports import read_metrics, upsert_metrics, complete_report_keys, invalidate_metrics
-from .artifacts import migrate_product_artifacts, prediction_product_dir
 
 
 OBJECTIVES = {"logistic": "CLASSIFICATION", "mse": "REGRESSION", "poisson": "POISSON"}
@@ -23,7 +22,7 @@ class Experiment:
         self.config = config
         self.root_dir = Path(root_dir)
         self.raw_dir = self.root_dir / "raw_data"
-        self.product_dir = prediction_product_dir(self.root_dir, config.product)
+        self.product_dir = self.root_dir / "predictions" / str(config.product)
         self.processed_dir = self.product_dir / "splits"
         self.model_dir = self.product_dir / "models"
         self.params_path = self.model_dir / "best_params.csv"
@@ -32,19 +31,13 @@ class Experiment:
         self.pairwise_path = self.report_dir / "pairwise.csv"
         self.candidate = (None, None, None)
         self.dataset = {}
-        self._data_versions = {}
         self.best_params = {}
         self.studies = {}
         self.models = {}
 
-    def migrate_artifacts(self):
-        """Copy artifacts from the previous layout without modifying the originals."""
-        return migrate_product_artifacts(self.root_dir, int(self.config.product))
-
     def prepare_data(self):
         """Prepare and save artifacts without returning or caching the dataset."""
         self.dataset = {}
-        self._data_versions = {}
         con = connect(self.raw_dir)
         try:
             self.feature_cats = select_feature_categories(con, self.config)
@@ -52,25 +45,12 @@ class Experiment:
             save_dataset(self.processed_dir, dataset, self.feature_cats)
         finally:
             con.close()
-        self.dataset = {}
-        self._data_versions = {}
         self._refresh_bootstrap_reports()
 
     def load_data(self):
         """Reload the prepared splits from disk into the dataset cache."""
         self.dataset, self.feature_cats = load_dataset(self.processed_dir)
-        self._record_data_versions()
         return self.dataset
-
-    def _record_data_versions(self):
-        self._data_versions = {
-            split: tabular_path(self.processed_dir, split).stat().st_mtime_ns
-            for split in self.dataset
-        }
-
-    def _ensure_data_loaded(self):
-        if not self.dataset:
-            self.load_data()
 
     @staticmethod
     def _validate_candidate_filters(algorithm, objective, label):
@@ -100,13 +80,12 @@ class Experiment:
             for selected in selected_objectives
             for selected_label in selected_labels
         ]
-        return configurations, self.report_dir, budgets
+        return configurations, budgets
 
     def tune(self, *, algorithm=None, objective=None, label=None):
         """Tune selected configurations, using all options for each omitted filter."""
-        configurations, report_dir, budgets = self._tuning_candidates(algorithm, objective, label)
+        configurations, budgets = self._tuning_candidates(algorithm, objective, label)
         self.dataset = {}
-        self._data_versions = {}
         inputs, features = load_model_inputs(self.processed_dir)
         X_train, y_train = inputs["train"]
         X_valid, y_valid = inputs["valid"]
@@ -132,7 +111,6 @@ class Experiment:
                 fitted_scaler=scaler,
             )
         save_params(self.params_path, best_params, {key: study.user_attrs["seconds"] for key, study in studies.items()})
-        self.report_dir = report_dir
         self.candidate = (algorithm, objective, label)
         self.best_params = best_params
         self.studies = studies
@@ -143,7 +121,6 @@ class Experiment:
         if not self.best_params:
             return self.models
         self.dataset = {}
-        self._data_versions = {}
         inputs, features = load_model_inputs(self.processed_dir, splits=("train",))
         X_train, y_train = inputs["train"]
         scaler = None
@@ -180,7 +157,7 @@ class Experiment:
                 f"No matching fitted parameters in {self.params_path} for "
                 f"algorithm={algorithm}, objective={objective}, label={label}. Run exp.run() first."
             )
-        return configurations, self.report_dir, saved_params
+        return configurations, saved_params
 
     def _check_evaluation_models(self, saved_params, phases):
         """Do not silently omit saved rankers that have no parameter record."""
@@ -226,7 +203,8 @@ class Experiment:
             missing_reports = any((*key, phase) not in complete for phase in phases)
             if candidate == "new" and not (missing_models or missing_reports):
                 continue
-            results[key] = {}
+            if method == "refit":
+                results[key] = {}
             selected[key] = missing_models
 
         # Load one split at a time and reuse it across all selected candidates.
@@ -247,7 +225,6 @@ class Experiment:
 
     def _fit_rankers(self, split, configurations, saved_params):
         self.dataset = {}
-        self._data_versions = {}
         fit_split = "train" if split == "valid" else "valid"
         fit_version = model_input_version(self.processed_dir, fit_split)
         inputs, features = load_model_inputs(self.processed_dir, splits=(fit_split,))
@@ -275,12 +252,11 @@ class Experiment:
             return self._run_batch("refit", candidate, split, algorithm, objective, label)
         if split is None:
             split = "test"
-        configurations, _, saved_params = self._evaluation_context(split, algorithm, objective, label)
+        configurations, saved_params = self._evaluation_context(split, algorithm, objective, label)
         return self._fit_rankers(split, configurations, saved_params)
 
     def _ranker_predictions(self, split, configurations, saved_params):
         self.dataset = {}
-        self._data_versions = {}
         fit_split = "train" if split == "valid" else "valid"
         fit_version = model_input_version(self.processed_dir, fit_split)
         inputs, features = load_model_inputs(self.processed_dir, splits=(split,))
@@ -336,14 +312,14 @@ class Experiment:
             return self._run_batch("evaluate", candidate, split, algorithm, objective, label)
         if split is None:
             split = "test"
-        configurations, report_dir, saved_params = self._evaluation_context(split, algorithm, objective, label)
+        configurations, saved_params = self._evaluation_context(split, algorithm, objective, label)
         reports = self._score_rankers(split, configurations, saved_params)
         self._publish_metrics([row for rows in reports.values() for row in rows])
 
     def _bootstrap_candidate(self, split, candidate):
         if not isinstance(candidate, dict) or set(candidate) != {"algorithm", "objective", "label"}:
             raise ValueError("Specify candidate as dict(algorithm=..., objective=..., label=...)")
-        configurations, _, saved_params = self._evaluation_context(split, **candidate)
+        configurations, saved_params = self._evaluation_context(split, **candidate)
         if len(configurations) != 1:
             raise ValueError("Bootstrap requires exactly one candidate per side")
         return configurations[0], saved_params
@@ -360,8 +336,7 @@ class Experiment:
 
     def _refresh_bootstrap_reports(self):
         if self.pairwise_path.is_file() or (self.report_dir / "replicates").is_dir():
-            return self.aggregate_bootstrap()
-        return None
+            self.aggregate_bootstrap()
 
     def _publish_metrics(self, rows):
         upsert_metrics(self.metrics_path, rows)
@@ -438,7 +413,7 @@ class Experiment:
                 self._bootstrap_phase(phase, keys, params, n_resamples, candidate == "new")
         else:
             split = split or "test"
-            keys, _, params = self._evaluation_context(split, algorithm, objective, label)
+            keys, params = self._evaluation_context(split, algorithm, objective, label)
             self._bootstrap_phase(split, keys, params, n_resamples, False)
         self.aggregate_bootstrap()
 

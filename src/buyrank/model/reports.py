@@ -65,16 +65,14 @@ def save_metrics(path, frame):
 
 def upsert_metrics(path, rows):
     """Replace candidate/phase groups, preserving unrelated metrics."""
-    incoming = (rows.reindex(columns=METRIC_FIELDS) if isinstance(rows, pd.DataFrame)
-                else pd.DataFrame(rows, columns=POINT_FIELDS).reindex(columns=METRIC_FIELDS))
+    incoming = pd.DataFrame(rows, columns=POINT_FIELDS).reindex(columns=METRIC_FIELDS)
     if incoming.empty:
-        return incoming
+        return
     if incoming.duplicated(POINT_FIELDS[:-1]).any():
         raise ValueError("Duplicate candidate/phase/metric in evaluation results")
     existing = _without_groups(read_metrics(path), incoming[GROUP_FIELDS].itertuples(index=False, name=None))
     merged = incoming if existing.empty else pd.concat([existing, incoming], ignore_index=True)
     save_metrics(path, merged)
-    return incoming
 
 
 def invalidate_metrics(path, keys):

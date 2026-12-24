@@ -150,20 +150,6 @@ exp.bootstrap_eval(candidate, split="valid", split_b="test")
 
 Intervals quantify customer-sampling uncertainty conditional on fitted models and observed periods, not training or tuning uncertainty. They do not establish temporal generalization, diagnose overfitting, or adjust for multiple comparisons.
 
-### Migrate existing outputs
-
-To move all existing product folders into `predictions/`, run once after updating to `develop`:
-
-```python
-from buyrank.model import migrate_predictions
-
-migrate_predictions(project_root)
-```
-
-Moves root-level numeric product directories (e.g. `258/`) intact, leaving `raw_data/` and other folders untouched. Existing destination folders cause an error before any product is moved. Running again after successful migration is safe.
-
-For the older `preprocessed/` and `model/` layout, use `exp.migrate_artifacts()` per product instead. It copies the previous `preprocessed/<product>/` and `model/` CSV/model artifacts into the new layout, retaining originals and durations. Old long-format metric reports are merged; older wide reports must be evaluated again. Legacy bootstrap summaries cannot reconstruct replicate-level CIs; rerun bootstrap. If NPZ files are missing, prepare again. If copied timestamps differ, refit stale rankers. Migration refuses to overwrite an existing product folder.
-
 ## Development
 
 ```bash
