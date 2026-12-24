@@ -16,3 +16,4 @@ dist/
 /raw_data/
 /preprocessed/
 /model/
+/predictions/

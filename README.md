@@ -52,7 +52,7 @@ exp.prepare_data()
 On `develop`, this only saves files and returns `None`:
 
 ```text
-<product>/
+predictions/<product>/
   splits/
     df_{train,valid,test}.parquet
     X_{train,valid,test}.npz
@@ -88,7 +88,7 @@ best_params = exp.run(**candidate)
 
 On `develop`, tuning loads train/valid NPZ once, never the test split. Linear fits `StandardScaler(with_mean=False)` on train once and transforms train/valid in-place (`copy=False`), reusing them across all Linear studies in a single run. If both algorithms are selected, LightGBM runs first on raw CSR. `train()` also scales once; saved Linear rankers retain the fitted scaler for raw-input prediction. The scaler is not cached across separate runs.
 
-Parameters are saved to `<product>/models/best_params.csv` with columns `product,algorithm,label,objective,param_name,param_value,seconds`. Each run replaces only selected candidates and sorts all rows by algorithm, label, objective (then product and parameter). `seconds` measures the Optuna search, excluding shared scaling.
+Parameters are saved to `predictions/<product>/models/best_params.csv` with columns `product,algorithm,label,objective,param_name,param_value,seconds`. Each run replaces only selected candidates and sorts all rows by algorithm, label, objective (then product and parameter). `seconds` measures the Optuna search, excluding shared scaling.
 
 ### 5. Refit and evaluate
 
@@ -99,7 +99,7 @@ exp.evaluate("valid", **candidate)
 exp.evaluate("test", **candidate)
 ```
 
-Refit on train for validation, and validation for test. Rankers are saved as `<product>/models/<algorithm>_<label>_<objective>_<phase>.joblib`. Refit if a ranker is missing or stale. Refit/evaluate load only the required CSR/label NPZ split; batch mode reuses it across candidates. Refit scales once per fitting split for Linear. Old CSR rankers can be evaluated if their recorded Parquet timestamp still matches; old dense rankers use Parquet until refitted. New rankers check NPZ timestamps.
+Refit on train for validation, and validation for test. Rankers are saved as `predictions/<product>/models/<algorithm>_<label>_<objective>_<phase>.joblib`. Refit if a ranker is missing or stale. Refit/evaluate load only the required CSR/label NPZ split; batch mode reuses it across candidates. Refit scales once per fitting split for Linear. Old CSR rankers can be evaluated if their recorded Parquet timestamp still matches; old dense rankers use Parquet until refitted. New rankers check NPZ timestamps.
 
 Batch mode:
 
@@ -112,13 +112,13 @@ exp.evaluate()  # candidate="new" by default
 
 `evaluate()` defaults to `"new"`; `"all"` handles every tuned candidate. Add `split="test"` to evaluate one phase. Older Recall-only reports are not considered complete. Evaluation filters match every saved candidate (an omitted label selects both labels if tuned); batch evaluation reports any model files missing from `best_params.csv`.
 
-One table, `<product>/evaluation/metrics.csv`, stores both phases and uses columns `product,label,objective,algorithm,phase,metric,value,q_025,q_975`. CI bounds are empty until bootstrap is run.
+One table, `predictions/<product>/evaluation/metrics.csv`, stores both phases and uses columns `product,label,objective,algorithm,phase,metric,value,q_025,q_975`. CI bounds are empty until bootstrap is run.
 
 - All candidates: TP, Recall, Precision at 5%, 10%, 20%.
 - Binary: ROC AUC, average precision.
 - Count: R², RMSE.
 
-Split denominators are saved in `<product>/splits/split_summary.csv` (`n_rows,n_positive,n_selected_05/10/20`). Evaluation replaces only the selected candidate/phase groups; valid bootstrap intervals are retained. Refitting invalidates the affected metrics, replicates and pairwise results.
+Split denominators are saved in `predictions/<product>/splits/split_summary.csv` (`n_rows,n_positive,n_selected_05/10/20`). Evaluation replaces only the selected candidate/phase groups; valid bootstrap intervals are retained. Refitting invalidates the affected metrics, replicates and pairwise results.
 
 ### 6. Bootstrap evaluation
 
@@ -152,13 +152,17 @@ Intervals quantify customer-sampling uncertainty conditional on fitted models an
 
 ### Migrate existing outputs
 
-Before using the new product folder, run once:
+To move all existing product folders into `predictions/`, run once after updating to `develop`:
 
 ```python
-exp.migrate_artifacts()
+from buyrank.model import migrate_predictions
+
+migrate_predictions(project_root)
 ```
 
-Copies the previous `preprocessed/<product>/` and `model/` CSV/model artifacts into the new layout, retaining originals and durations. Old long-format metric reports are merged; older wide reports must be evaluated again. Legacy bootstrap summaries cannot reconstruct replicate-level CIs; rerun bootstrap. If NPZ files are missing, prepare again. If copied timestamps differ, refit stale rankers. Migration refuses to overwrite an existing product folder.
+Moves root-level numeric product directories (e.g. `258/`) intact, leaving `raw_data/` and other folders untouched. Existing destination folders cause an error before any product is moved. Running again after successful migration is safe.
+
+For the older `preprocessed/` and `model/` layout, use `exp.migrate_artifacts()` per product instead. It copies the previous `preprocessed/<product>/` and `model/` CSV/model artifacts into the new layout, retaining originals and durations. Old long-format metric reports are merged; older wide reports must be evaluated again. Legacy bootstrap summaries cannot reconstruct replicate-level CIs; rerun bootstrap. If NPZ files are missing, prepare again. If copied timestamps differ, refit stale rankers. Migration refuses to overwrite an existing product folder.
 
 ## Development
 

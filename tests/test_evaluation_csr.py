@@ -50,7 +50,7 @@ def test_evaluate_csr_and_legacy_rankers(tmp_path, monkeypatch, legacy):
     result = pd.read_csv(exp.metrics_path)
     actual = result.set_index("metric")["value"].to_dict()
     assert actual.keys() == expected.keys()
-    np.testing.assert_allclose(list(actual.values()), list(expected.values()))
+    np.testing.assert_allclose([actual[metric] for metric in expected], list(expected.values()))
     assert not exp.dataset
 
     if legacy in ("none", "lightgbm"):

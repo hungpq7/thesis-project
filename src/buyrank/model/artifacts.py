@@ -1,4 +1,4 @@
-"""Explicit, non-destructive migration from the previous product layout."""
+"""Prediction artifact paths and explicit migration utilities."""
 from pathlib import Path
 from shutil import copy2
 from tempfile import TemporaryDirectory
@@ -12,10 +12,33 @@ from .reports import POINT_FIELDS, upsert_metrics
 OBJECTIVE_NAMES = {"CLASSIFICATION": "logistic", "REGRESSION": "mse", "POISSON": "poisson"}
 
 
+def prediction_product_dir(root, product):
+    return Path(root) / "predictions" / str(product)
+
+
+def migrate_predictions(root_dir):
+    """Move all root-level numeric product folders into predictions/ without overwriting."""
+    root = Path(root_dir)
+    products = sorted(path for path in root.iterdir()
+                      if path.name.isascii() and path.name.isdecimal()
+                      and path.is_dir() and not path.is_symlink())
+    targets = [prediction_product_dir(root, path.name) for path in products]
+    for target in targets:
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(f"{target} already exists; migration will not overwrite it.")
+
+    # Rename whole folders instead of copying their files: preserve timestamps and
+    # bootstrap/model version IDs, and avoid duplicating potentially large datasets.
+    (root / "predictions").mkdir(exist_ok=True)
+    for source, target in zip(products, targets):
+        source.rename(target)
+    return targets
+
+
 def migrate_product_artifacts(root, product):
     """Copy old splits, CSV params, refitted models and metrics into a new product folder."""
     root = Path(root)
-    target = root / str(product)
+    target = prediction_product_dir(root, product)
     old_splits = root / "preprocessed" / str(product)
     old_models = root / "model" / str(product)
     old_params = root / "model" / "best_params.csv"
@@ -27,7 +50,8 @@ def migrate_product_artifacts(root, product):
         raise FileNotFoundError(f"No legacy artifacts found for product {product}")
 
     # Build in a temporary sibling; publish only when copying is complete.
-    with TemporaryDirectory(dir=root, prefix=f".migrate-{product}-") as temporary:
+    target.parent.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=target.parent, prefix=f".migrate-{product}-") as temporary:
         staged = Path(temporary) / str(product)
         splits, models, evaluation = (staged / name for name in ("splits", "models", "evaluation"))
         for directory in (splits, models, evaluation):

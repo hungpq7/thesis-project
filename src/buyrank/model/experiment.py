@@ -13,7 +13,7 @@ from .bootstrap import paired_bootstrap_recall, bootstrap_metric_replicates
 from . import bootstrap_reports as bs_reports
 from .params import load_params, save_params
 from .reports import read_metrics, upsert_metrics, complete_report_keys, invalidate_metrics
-from .artifacts import migrate_product_artifacts
+from .artifacts import migrate_product_artifacts, prediction_product_dir
 
 
 OBJECTIVES = {"logistic": "CLASSIFICATION", "mse": "REGRESSION", "poisson": "POISSON"}
@@ -23,7 +23,7 @@ class Experiment:
         self.config = config
         self.root_dir = Path(root_dir)
         self.raw_dir = self.root_dir / "raw_data"
-        self.product_dir = self.root_dir / str(config.product)
+        self.product_dir = prediction_product_dir(self.root_dir, config.product)
         self.processed_dir = self.product_dir / "splits"
         self.model_dir = self.product_dir / "models"
         self.params_path = self.model_dir / "best_params.csv"
