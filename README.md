@@ -186,9 +186,9 @@ sensitivity.evaluate(candidates)  # phase="both" by default
 
 The Cartesian grid stores splits in `sensitivity/<product>/D000_L28/splits/` (D is zero-padded to at least three digits). Both methods save files and return `None`. Evaluation reads `predictions/<product>/models/best_params.csv`, prints and skips missing candidates, refits in memory on train for valid and on valid for test, and scores Recall@20% using binary labels. No tuning or model files are created. Use `phase="valid"` or `phase="test"` for one phase.
 
-Optionally pass `poisson_solver="newton-cholesky"` to `evaluate()` to override only the Linear Poisson solver in memory. This does not change the main best parameters or artifacts; other candidates keep their original settings. Re-evaluation replaces matching sensitivity rows, so retain a separate copy of the report if comparing solvers.
+Optionally pass `poisson_solver="newton-cholesky"` or `poisson_solver="lbfgs"` to `evaluate()` to override only the Linear Poisson solver in memory. This does not change the main best parameters or artifacts; other candidates keep their original settings. Results with different solvers are stored separately.
 
-One shared `sensitivity/metrics.csv` contains `product,D,L,algorithm,label,objective,phase,recall_20` for all products. Re-evaluation replaces the matching rows while retaining other results. All other configuration parameters are fixed; pass `config=ExperimentConfig(...)` to customize them. The main prediction artifacts are read-only.
+One shared `sensitivity/metrics.csv` contains `product,D,L,algorithm,label,objective,solver,phase,recall_20` for all products. The solver column records the configured Linear Poisson solver; other candidates use `not_applicable`. Older Linear Poisson rows without solver metadata are retained as `unknown`. Re-evaluation replaces matching rows including solver while retaining other results. All other configuration parameters are fixed; pass `config=ExperimentConfig(...)` to customize them. The main prediction artifacts are read-only.
 
 ## Development
 

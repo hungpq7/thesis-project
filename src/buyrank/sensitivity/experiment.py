@@ -14,7 +14,7 @@ from ..model.params import load_params
 from ..model.reports import write_csv
 
 
-FIELDS = ["product", "D", "L", "algorithm", "label", "objective", "phase", "recall_20"]
+FIELDS = ["product", "D", "L", "algorithm", "label", "objective", "solver", "phase", "recall_20"]
 
 
 def _grid_values(values, name, minimum):
@@ -64,9 +64,14 @@ class SensitivityExperiment:
         frame = pd.DataFrame(rows, columns=FIELDS)
         if self.metrics_path.is_file():
             previous = pd.read_csv(self.metrics_path, float_precision="round_trip")
+            if "solver" not in previous:
+                # Old reports did not record which solver was used.
+                previous["solver"] = "not_applicable"
+                poisson = previous.algorithm.eq("linear") & previous.objective.eq("poisson")
+                previous.loc[poisson, "solver"] = "unknown"
             frame = pd.concat([previous, frame], ignore_index=True).drop_duplicates(FIELDS[:-1], keep="last")
         frame = frame.assign(_phase_order=frame.phase.map({"valid": 0, "test": 1})).sort_values(
-            ["product", "D", "L", "algorithm", "label", "objective", "_phase_order"])[FIELDS]
+            ["product", "D", "L", "algorithm", "label", "objective", "solver", "_phase_order"])[FIELDS]
         write_csv(self.metrics_path, frame)
 
     def _evaluate_phase(self, exp, D, L, phase, keys, saved_params):
@@ -76,9 +81,11 @@ class SensitivityExperiment:
         rows = []
         for key, ranker in exp._iter_fitted_rankers(phase, keys, saved_params):
             product, label, objective, algorithm = key
+            solver = (ranker.model_.named_steps["estimator"].solver
+                      if key[2:] == ("poisson", "linear") else "not_applicable")
             recall = recall_at_k(labels["lb_binary"], ranker.predict_csr(X),
                                  top_k=0.2, random_state=self.config.random_state)
-            rows.append((product, D, L, algorithm, label, objective, phase, recall))
+            rows.append((product, D, L, algorithm, label, objective, solver, phase, recall))
         self._save_metrics(rows)
 
     def evaluate(self, candidates, phase="both", *, poisson_solver=None):

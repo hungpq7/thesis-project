@@ -71,6 +71,20 @@ def test_poisson_solver_override_only_changes_linear_poisson_in_memory(tmp_path,
     assert sensitivity.params_path.read_bytes() == original
 
 
+def test_old_metrics_without_solver_are_preserved(tmp_path):
+    sensitivity = SensitivityExperiment(258, tmp_path, [0], [28])
+    sensitivity.metrics_path.parent.mkdir()
+    sensitivity.metrics_path.write_text(
+        "product,D,L,algorithm,label,objective,phase,recall_20\n"
+        "258,0,28,linear,count,poisson,test,0.2\n"
+        "259,0,28,lightgbm,count,poisson,test,0.3\n")
+    row = (258, 0, 28, "linear", "count", "poisson", "newton-cholesky", "test", 0.5)
+    sensitivity._save_metrics([row])
+    report = pd.read_csv(sensitivity.metrics_path)
+    assert dict(zip(report.solver, report.recall_20)) == {
+        "unknown": 0.2, "not_applicable": 0.3, "newton-cholesky": 0.5}
+
+
 def test_sensitivity_pipeline_writes_only_scenario_artifacts(tmp_path, monkeypatch, capsys):
     base = Experiment(258, tmp_path)
     key = (258, "count", "mse", "linear")
@@ -204,5 +218,14 @@ def test_zero_categories_real_preprocessing_and_poisson_pipeline(tmp_path, monke
               for c in candidates}
     save_params(sensitivity.params_path, params)
     assert sensitivity.evaluate(candidates, poisson_solver="newton-cholesky") is None
-    assert len(pd.read_csv(sensitivity.metrics_path)) == 8
+    report = pd.read_csv(sensitivity.metrics_path)
+    assert len(report) == 8
+    assert set(report.query("algorithm == 'linear'").solver) == {"newton-cholesky"}
+    assert set(report.query("algorithm == 'lightgbm'").solver) == {"not_applicable"}
+    assert sensitivity.evaluate(candidates, poisson_solver="lbfgs") is None
+    report = pd.read_csv(sensitivity.metrics_path)
+    assert len(report) == 12
+    assert set(report.query("algorithm == 'linear'").solver) == {"lbfgs", "newton-cholesky"}
+    assert sensitivity.evaluate(candidates) is None
+    pd.testing.assert_frame_equal(pd.read_csv(sensitivity.metrics_path), report)
     assert not exp.model_dir.exists()
