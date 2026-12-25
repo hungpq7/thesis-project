@@ -46,6 +46,31 @@ def test_missing_best_params_reported_without_preparation(tmp_path, capsys):
     assert not sensitivity.metrics_path.exists()
 
 
+def test_poisson_solver_override_only_changes_linear_poisson_in_memory(tmp_path, monkeypatch):
+    sensitivity = SensitivityExperiment(258, tmp_path, [0], [28])
+    candidates = [dict(algorithm="linear", objective="poisson", label="binary"),
+                  dict(algorithm="linear", objective="poisson", label="count"),
+                  dict(algorithm="lightgbm", objective="poisson", label="count"),
+                  dict(algorithm="linear", objective="mse", label="count")]
+    params = {(258, c["label"], c["objective"], c["algorithm"]): {"pos_weight": 3}
+              for c in candidates}
+    save_params(sensitivity.params_path, params)
+    original = sensitivity.params_path.read_bytes()
+    calls = []
+    monkeypatch.setattr(sensitivity, "_evaluate_phase",
+                        lambda exp, D, L, phase, keys, saved: calls.append(saved))
+    sensitivity.evaluate(candidates, phase="valid", poisson_solver="newton-cholesky")
+    assert len(calls) == 1
+    for key, baseline in params.items():
+        expected = dict(baseline)
+        if key[2:] == ("poisson", "linear"):
+            expected["solver"] = "newton-cholesky"
+        assert calls[0][key] == expected
+    sensitivity.evaluate(candidates, phase="valid")
+    assert calls[1] == params
+    assert sensitivity.params_path.read_bytes() == original
+
+
 def test_sensitivity_pipeline_writes_only_scenario_artifacts(tmp_path, monkeypatch, capsys):
     base = Experiment(258, tmp_path)
     key = (258, "count", "mse", "linear")
@@ -178,6 +203,6 @@ def test_zero_categories_real_preprocessing_and_poisson_pipeline(tmp_path, monke
                else {"n_estimators": 5, "n_jobs": 2, "min_child_samples": 1})
               for c in candidates}
     save_params(sensitivity.params_path, params)
-    assert sensitivity.evaluate(candidates) is None
+    assert sensitivity.evaluate(candidates, poisson_solver="newton-cholesky") is None
     assert len(pd.read_csv(sensitivity.metrics_path)) == 8
     assert not exp.model_dir.exists()

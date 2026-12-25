@@ -81,8 +81,8 @@ class SensitivityExperiment:
             rows.append((product, D, L, algorithm, label, objective, phase, recall))
         self._save_metrics(rows)
 
-    def evaluate(self, candidates, phase="both"):
-        """Refit with baseline parameters and save Recall@20%; no models are saved."""
+    def evaluate(self, candidates, phase="both", *, poisson_solver=None):
+        """Refit with baseline parameters; optionally override the Linear Poisson solver."""
         if phase not in ("valid", "test", "both"):
             raise ValueError("phase must be 'valid', 'test' or 'both'")
         phases = ("valid", "test") if phase == "both" else (phase,)
@@ -90,6 +90,10 @@ class SensitivityExperiment:
         keys = self._candidate_keys(candidates, saved_params)
         if not keys:
             return
+        if poisson_solver is not None:
+            for key in keys:
+                if key[2:] == ("poisson", "linear"):
+                    saved_params[key] = {**saved_params[key], "solver": poisson_solver}
 
         for D, L, exp in self._experiments():
             for split in phases:
